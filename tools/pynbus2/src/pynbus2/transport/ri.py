@@ -15,7 +15,8 @@ was closed by the interface.
 
 A link (BLE, USB) subclasses :class:`RiTransport`, connects the device in ``_connect``, implements
 ``_send_control`` and ``send_message`` and hands the received control responses to ``_on_control_response``
-and the reassembled channel messages to ``_on_message``.
+and the reassembled channel messages to ``_on_message``. When the link is gone, it calls ``_link_lost``: the
+waiting and all later requests raise :class:`LinkLostError` instead of timing out.
 
 The URI path is the interface name, the path components are joined with spaces into the name the interface was
 advertised with in the firmware service locator. Without a path the interfaces are walked and logged, the root
@@ -28,11 +29,14 @@ import threading
 from urllib.parse import urlencode
 
 from .base import Transport, SocketBackend, connection_key
-from ..errors import NbusError
+from ..errors import NbusError, LinkLostError
 
 logger = logging.getLogger(__name__)
 
 _CONTROL_TIMEOUT = 2.0
+
+# Queued to wake up the requests waiting for a response when the link is lost.
+_LOST = object()
 
 
 def import_cbor(scheme, extra):
@@ -59,6 +63,8 @@ class RiTransport(Transport):
 		self._control_queue = queue.Queue()
 		# Inbound messages per open data channel.
 		self._channels = {}
+		# Why the link was lost, None while it is up.
+		self._lost = None
 
 	@classmethod
 	def _connect(cls, uri):
@@ -135,21 +141,40 @@ class RiTransport(Transport):
 				return interfaces
 			interfaces.append((name, self.control({'c': 'desc', 'n': name})))
 
+	def _link_lost(self, reason):
+		"""The link to the device is gone, called by the link. The waiting and all later requests raise
+		:class:`LinkLostError`."""
+		self._lost = reason
+		self._control_queue.put(_LOST)
+		for q in list(self._channels.values()):
+			q.put(_LOST)
+
+	def check_link(self):
+		"""Raise :class:`LinkLostError` if the link to the device is gone."""
+		if self._lost is not None:
+			raise LinkLostError('the link to the device was lost: %s' % self._lost)
+
 	def control(self, req):
 		"""Send a control request and return the response map. Raises NbusError on a timeout or an error
-		response. Requests are not retransmitted, open and close are not idempotent."""
+		response, LinkLostError when the link is gone. Requests are not retransmitted, open and close are not
+		idempotent."""
 		with self._control_lock:
 			try:
 				while True:
 					self._control_queue.get_nowait()
 			except queue.Empty:
 				pass
+			# After draining, a link lost from now on is queued.
+			self.check_link()
 			logger.debug('control request: %s', req)
 			self._send_control(self._cbor.dumps(req))
 			try:
-				resp = self._cbor.loads(self._control_queue.get(timeout=_CONTROL_TIMEOUT))
+				resp = self._control_queue.get(timeout=_CONTROL_TIMEOUT)
 			except queue.Empty:
 				raise NbusError('no response to the control request %s' % req)
+			if resp is _LOST:
+				self.check_link()
+			resp = self._cbor.loads(resp)
 			logger.debug('control response: %s', resp)
 		if not isinstance(resp, dict):
 			raise NbusError('malformed control response %r' % resp)
@@ -177,7 +202,9 @@ class RiTransport(Transport):
 
 	def close_channel(self, ch):
 		self._channels.pop(ch, None)
-		self.control({'c': 'close', 'ch': ch})
+		# Nothing to close on a device which is gone.
+		if self._lost is None:
+			self.control({'c': 'close', 'ch': ch})
 		logger.info('closed channel %d', ch)
 
 	def open_socket(self):
@@ -205,7 +232,10 @@ class RiSocket(SocketBackend):
 		dropped = 0
 		try:
 			while True:
-				if self._queue.get_nowait() is None:
+				msg = self._queue.get_nowait()
+				if msg is _LOST:
+					continue
+				if msg is None:
 					self._closed = True
 				dropped += 1
 		except queue.Empty:
@@ -215,6 +245,7 @@ class RiSocket(SocketBackend):
 	def send(self, data):
 		if self._ch is None:
 			raise OSError('socket is not connected to a destination')
+		self._transport.check_link()
 		if self._closed:
 			raise NbusError('the session on channel %d was closed by the device' % self._ch)
 		self._transport.send_message(self._ch, bytes(data))
@@ -222,12 +253,15 @@ class RiSocket(SocketBackend):
 	def recv(self, timeout):
 		if self._ch is None:
 			raise OSError('socket is not connected to a destination')
+		self._transport.check_link()
 		if self._closed:
 			return None
 		try:
 			msg = self._queue.get(timeout=timeout) if timeout is not None else self._queue.get()
 		except queue.Empty:
 			return None
+		if msg is _LOST:
+			self._transport.check_link()
 		if msg is None:
 			logger.warning('the session on channel %d was closed by the device', self._ch)
 			self._closed = True

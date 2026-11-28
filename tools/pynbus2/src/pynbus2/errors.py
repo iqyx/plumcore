@@ -16,3 +16,7 @@ class UriError(NbusError):
 
 class NotConnectedError(NbusError):
 	"""A send/receive was attempted on a socket that was never connected to a destination."""
+
+
+class LinkLostError(NbusError):
+	"""The link to the device is gone (e.g. the USB device was unplugged), the transport cannot be used any more."""

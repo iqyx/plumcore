@@ -15,7 +15,7 @@
 """
 
 from .nbus import connect, probe, Nbus, NbusSocket
-from .errors import NbusError, UriError, NotConnectedError
+from .errors import NbusError, UriError, NotConnectedError, LinkLostError
 from .transport import register
 from .blake2s_siv import derive_keys
 from . import packet
@@ -31,6 +31,7 @@ __all__ = [
 	'NbusError',
 	'UriError',
 	'NotConnectedError',
+	'LinkLostError',
 	'register',
 	'derive_keys',
 	'packet',

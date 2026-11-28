@@ -238,6 +238,7 @@ class RiusbTransport(RiTransport):
 			except self._usb.core.USBError as e:
 				if self._running:
 					logger.error('USB read failed, stopping the reader: %s', e)
+					self._link_lost(str(e))
 				return
 			if not data:
 				continue
@@ -248,10 +249,18 @@ class RiusbTransport(RiTransport):
 
 	def _write(self, data):
 		with self._write_lock:
-			self._ep_out.write(data, timeout=_WRITE_TIMEOUT_MS)
-			# A message filling the last packet is terminated by a zero length packet.
-			if len(data) % self._ep_out.wMaxPacketSize == 0:
-				self._ep_out.write(b'', timeout=_WRITE_TIMEOUT_MS)
+			try:
+				self._ep_out.write(data, timeout=_WRITE_TIMEOUT_MS)
+				# A message filling the last packet is terminated by a zero length packet.
+				if len(data) % self._ep_out.wMaxPacketSize == 0:
+					self._ep_out.write(b'', timeout=_WRITE_TIMEOUT_MS)
+			except self._usb.core.USBTimeoutError:
+				raise
+			except self._usb.core.USBError as e:
+				# The device is gone, not only busy.
+				logger.error('USB write failed: %s', e)
+				self._link_lost(str(e))
+				self.check_link()
 
 	def _send_control(self, data):
 		self._write(bytes([_CONTROL_CH]) + data)

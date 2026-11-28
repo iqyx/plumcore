@@ -281,6 +281,8 @@ with pynbus2.connect('riusb:///conf') as nbus:
     reply = sock.request(cbor2.dumps({'c': 'stat', 'p': []}))
 ```
 
+When the device is unplugged, the requests waiting for a reply and all later ones raise `pynbus2.LinkLostError` (an `NbusError`) instead of timing out, the connection has to be opened again.
+
 The firmware publishes the device name `<hostname> (<sn>)` (the same name it advertises over BLE) as the interface
 string descriptor. The device is matched by the hostname, the serial number or the whole name, or by the USB serial
 number, ignoring the case.
