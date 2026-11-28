@@ -321,6 +321,90 @@ static app_ret_t app_setup_sensor_source(App *self) {
 }
 
 
+/* Create the RemoteInterface instances exported by the transports (BLE, USB): the remote configuration, this
+ * device's own flash and the local message queue. Done before the transports start, they size their message
+ * buffers from the advertised interfaces. */
+static app_ret_t app_setup_remote(App *self) {
+	/* Export the remote configuration protocol as a single-session RemoteInterface. proto-conf predates
+	 * RemoteInterface, so it is wired to the proxy's session Datagram. It runs with a NULL root, exposing
+	 * every Conf tree advertised via the service locator, each mounted under its (space-delimited) name. The
+	 * load and save commands run the conf-cbor jobs. */
+	if (remote_interface_proxy_init(&self->conf_proxy, &(const struct remote_interface_proxy_conf) {
+		.desc = {
+			.protocol = "conf",
+			.protocol_version = "1.0.0",
+			.mtu = CONFIG_SERVICE_PROTO_CONF_MAX_DATAGRAM_LEN,
+			.max_sessions = 1,
+			.session_idle_ms = 0,
+		},
+		.queue_len = 2,
+	}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the conf proxy"));
+		return APP_RET_FAILED;
+	}
+	if (proto_conf_init(&self->proto_conf, &(const struct proto_conf_conf) {
+		.d = &self->conf_proxy.sessions[0].dgram,
+		.root = NULL,
+		.load = &self->conf_cbor.jobs.load.job,
+		.save = &self->conf_cbor.jobs.save.job,
+	}) != PROTO_CONF_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start proto-conf"));
+		return APP_RET_FAILED;
+	}
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->conf_proxy.iface, "conf");
+
+	/* Export this device's own flash, served by nbus-flash, as "flash". */
+	if (remote_interface_proxy_init(&self->flash_proxy, &(const struct remote_interface_proxy_conf) {
+		.desc = {
+			.protocol = "flash",
+			.protocol_version = "1.0.0",
+			.mtu = NBUS_FLASH_RX_BUF_LEN,
+			.max_sessions = 1,
+			.session_idle_ms = 0,
+		},
+		.queue_len = 2,
+	}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the flash proxy"));
+		return APP_RET_FAILED;
+	}
+	if (nbus_flash_init(&self->nbus_flash, &self->flash_proxy.sessions[0].dgram) != NBUS_FLASH_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start nbus-flash"));
+		return APP_RET_FAILED;
+	}
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->flash_proxy.iface, "flash");
+
+	/* Export the local message queue, served by the nbus-mq-poll bridge, as "mq". */
+	Mq *mq = NULL;
+	if (iservicelocator_query_type_id(locator, ISERVICELOCATOR_TYPE_MQ, 0, (Interface **)&mq) == ISERVICELOCATOR_RET_OK) {
+		if (remote_interface_proxy_init(&self->mq_proxy, &(const struct remote_interface_proxy_conf) {
+			.desc = {
+				.protocol = "mq",
+				.protocol_version = "1.0.0",
+				.mtu = NBUS_MQ_POLL_NBUS_BUF_LEN,
+				.max_sessions = 1,
+				.session_idle_ms = 0,
+			},
+			.queue_len = 2,
+		}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+			u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the mq proxy"));
+			return APP_RET_FAILED;
+		}
+		nbus_mq_poll_init(&self->nbus_mq_poll, &(const struct nbus_mq_poll_conf) {
+			.mq = mq,
+			.d = &self->mq_proxy.sessions[0].dgram,
+			.topic = "#",
+			.device_name = "nwdaq-main-hh1",
+		});
+		nbus_mq_poll_start(&self->nbus_mq_poll);
+		iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->mq_proxy.iface, "mq");
+	} else {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("no message queue, mq not exported"));
+	}
+
+	return APP_RET_OK;
+}
+
+
 #if defined(CONFIG_APP_HH1_PROFILE_FF14_FORCE)
 /* Bring up nbus2 on the backplane stream and start pulling measured values from the measurement
  * card's nbus-mq-poll service into the local message queue. */
@@ -563,9 +647,15 @@ app_ret_t app_init(App *self) {
 		app_sensor_calibration_init(self);
 	#endif
 
+	/* Create the RemoteInterfaces exported over BLE and USB. */
+	app_setup_remote(self);
+
 	/* Discover the BLE device and build the GATT server on it. Done last, the advertised name is built from
 	 * the hostname, which is known only after the configuration load. */
 	app_ble_init(self);
+
+	/* Export the RemoteInterfaces over USB and connect the device to the bus. */
+	app_usb_init(self);
 
 	/* Start the Wi-Fi link with the stored configuration, also after the configuration load. */
 	app_wifi_init(self);
