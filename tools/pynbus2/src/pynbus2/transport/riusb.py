@@ -38,6 +38,7 @@ On Linux the device must be accessible to the user, eg. with a udev rule::
 import logging
 import re
 import threading
+from urllib.parse import urlencode
 
 from .ri import RiTransport, import_cbor
 from ..errors import NbusError
@@ -109,12 +110,6 @@ def _identifiers(usb, dev):
 	if serial:
 		ids.append(serial)
 	return [i.lower() for i in ids if i]
-
-
-def _hostname(usb, dev):
-	"""The hostname part of the device name, or None."""
-	name = _name(usb, dev)
-	return _NAME_RE.fullmatch(name).group(1) if name else None
 
 
 def _find_interface(dev):
@@ -197,24 +192,28 @@ class RiusbTransport(RiTransport):
 
 		Probed with just the scheme it lists the connected devices as ``riusb://<hostname>``, or as
 		``riusb://<serial>`` (the USB serial number) when the device publishes no hostname or more devices share
-		it. Probed with a device it walks the interfaces and returns one ``riusb://<device>/<path>/<to>/<interface>``
+		it. The device name and the USB serial number, when it has them, are added as the ``name`` and ``serial`` query
+		parameters, for display only. Probed
+		with a device it walks the interfaces and returns one ``riusb://<device>/<path>/<to>/<interface>``
 		URI per interface, carrying its protocol name and version as ``p``/``pv``.
 		"""
 		if uri.host:
 			return cls.probe_interfaces(uri)
 		usb, devices = cls._devices(uri)
-		found = [(_hostname(usb, dev), _serial(usb, dev)) for dev in devices]
-		hostnames = [h.lower() for h, _s in found if h]
-		query = uri.query_string()
+		found = [(_name(usb, dev), _serial(usb, dev)) for dev in devices]
+		hostnames = [_NAME_RE.fullmatch(n).group(1).lower() for n, _s in found if n]
+		params = [(k, v) for k, values in uri.query.items() if k not in ('name', 'serial') for v in values]
 		uris = []
-		for hostname, serial in found:
+		for name, serial in found:
+			hostname = _NAME_RE.fullmatch(name).group(1) if name else None
 			if hostname and hostnames.count(hostname.lower()) == 1 and re.fullmatch(r'[A-Za-z0-9.-]+', hostname):
 				host = hostname
 			elif serial:
 				host = serial
 			else:
 				continue
-			uris.append('riusb://%s%s' % (host, '?' + query if query else ''))
+			query = params + ([('name', name)] if name else []) + ([('serial', serial)] if serial else [])
+			uris.append('riusb://%s%s' % (host, '?' + urlencode(query) if query else ''))
 		return uris
 
 	def _start(self):
