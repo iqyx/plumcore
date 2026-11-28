@@ -46,5 +46,5 @@ dev = [
 # The nbus2 client library and its pynbus2-* command line tools (pynbus2-mq, pynbus2-conf, pynbus2-flash),
 # installed editable from the source tree into the project virtualenv.
 tools = [
-    "-e file:///${PROJECT_ROOT}/tools/pynbus2#egg=pynbus2[cli,ble]",
+    "-e file:///${PROJECT_ROOT}/tools/pynbus2#egg=pynbus2[cli,ble,usb]",
 ]
