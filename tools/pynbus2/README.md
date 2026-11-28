@@ -271,7 +271,7 @@ riusb://[<serial>][/<path>/<to>/<interface>][?vid=...&pid=...]
 
 | part / query | meaning | default |
 |--------------|---------|---------|
-| host         | serial number of the device (the MCU unique ID in hex) | the first device found |
+| host         | the device: its hostname, its serial number, or the USB serial number (the MCU unique ID in hex) | the first device found |
 | path         | interface name, the path components are joined with spaces | discover the interfaces |
 | `vid`, `pid` | USB vendor and product ID | `0x1209`, `0x0001` |
 
@@ -281,8 +281,12 @@ with pynbus2.connect('riusb:///conf') as nbus:
     reply = sock.request(cbor2.dumps({'c': 'stat', 'p': []}))
 ```
 
-`pynbus2-conf riusb:// --list` lists the connected devices as `riusb://<serial>`, `pynbus2-conf riusb://<serial>
---list` the interfaces of one. On Linux the device must be
+The firmware publishes the device name `<hostname> (<sn>)` (the same name it advertises over BLE) as the interface
+string descriptor. The device is matched by the hostname, the serial number or the whole name, or by the USB serial
+number, ignoring the case.
+
+`pynbus2-conf riusb:// --list` lists the connected devices as `riusb://<hostname>` (by the USB serial number when the
+device publishes no hostname or more devices share it), `pynbus2-conf riusb://<device> --list` the interfaces of one. On Linux the device must be
 accessible to the user, eg. with a udev rule in `/etc/udev/rules.d/70-plumcore.rules`:
 
 ```
@@ -404,7 +408,7 @@ pynbus2.probe('dgtext+serial:///dev/ttyUSB0')
 | `dgtext+serial`, `dgstream+serial` | serial ports | services heard advertising within 5 s |
 | `dgble`           | bonded BLE devices  | the proto-dgble service endpoints |
 | `rible`           | bonded BLE devices  | the exported interfaces |
-| `riusb`           | connected USB devices (by serial number) | the exported interfaces |
+| `riusb`           | connected USB devices (by hostname or serial number) | the exported interfaces |
 | `swd`             | debug probes        | the virtual interfaces |
 | `ssh`             | hosts in `~/.ssh/config` | whatever the proxied transport probes (e.g. the BLE devices for `rible`) |
 | `udp6`            | not implemented     | not implemented |

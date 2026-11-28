@@ -15,11 +15,16 @@ responses (the same as on the ``rible`` transport, plus ``reset``), channels 1..
 
 URI form::
 
-	riusb://[<serial>][/<path>/<to>/<interface>][?vid=<vid>&pid=<pid>]
+	riusb://[<device>][/<path>/<to>/<interface>][?vid=<vid>&pid=<pid>]
 
 	riusb:///conf					interface "conf" of the first device found
-	riusb://3a0042001851333233373438/flash	interface "flash" of the device with this serial number
+	riusb://merac2/conf				interface "conf" of the device with this hostname
+	riusb://3a0042001851333233373438/flash	interface "flash" of the device with this USB serial number
 	riusb://						discover the interfaces of the first device found
+
+The device is matched by its hostname, its serial number or its whole name, published by the firmware as the
+interface string ``<hostname> (<sn>)`` (the same name it advertises over BLE), or by the USB serial number (the MCU
+unique ID in hex). The matching ignores the case.
 
 The path components are joined with spaces into the name the interface was advertised with in the firmware
 service locator. Without a path the interfaces are walked and logged. On connect, the transport sends the
@@ -31,6 +36,7 @@ On Linux the device must be accessible to the user, eg. with a udev rule::
 """
 
 import logging
+import re
 import threading
 
 from .ri import RiTransport, import_cbor
@@ -46,6 +52,9 @@ _IFACE_SUBCLASS = 0x52
 _IFACE_PROTOCOL = 0x49
 
 _CONTROL_CH = 0
+
+# Device name published as the interface string: "<hostname> (<sn>)", or just "<hostname>".
+_NAME_RE = re.compile(r'(.*?)(?: \((.*)\))?')
 
 # Size of a single bulk IN read, bigger than any message and a multiple of the packet size, so a read
 # always ends with the short packet terminating a message.
@@ -76,6 +85,36 @@ def _serial(usb, dev):
 	except (usb.core.USBError, ValueError) as e:
 		logger.debug('cannot read the serial number of %s: %s', dev, e)
 		return None
+
+
+def _name(usb, dev):
+	"""The device name published as the RemoteInterface interface string, or None."""
+	try:
+		intf = _find_interface(dev)
+		return usb.util.get_string(dev, intf.iInterface) if intf is not None and intf.iInterface else None
+	except (usb.core.USBError, ValueError) as e:
+		logger.debug('cannot read the name of %s: %s', dev, e)
+		return None
+
+
+def _identifiers(usb, dev):
+	"""The lower case identifiers the device can be matched by: the whole name, the hostname and the serial number
+	split from the ``<hostname> (<sn>)`` name, and the USB serial number."""
+	ids = []
+	name = _name(usb, dev)
+	if name:
+		ids.append(name)
+		ids.extend(_NAME_RE.fullmatch(name).groups())
+	serial = _serial(usb, dev)
+	if serial:
+		ids.append(serial)
+	return [i.lower() for i in ids if i]
+
+
+def _hostname(usb, dev):
+	"""The hostname part of the device name, or None."""
+	name = _name(usb, dev)
+	return _NAME_RE.fullmatch(name).group(1) if name else None
 
 
 def _find_interface(dev):
@@ -127,7 +166,7 @@ class RiusbTransport(RiTransport):
 		usb, devices = cls._devices(uri)
 		dev = None
 		for d in devices:
-			if not uri.host or (_serial(usb, d) or '').lower() == uri.host.lower():
+			if not uri.host or uri.host.lower() in _identifiers(usb, d):
 				dev = d
 				break
 		if dev is None:
@@ -156,20 +195,26 @@ class RiusbTransport(RiTransport):
 	def probe(cls, uri):
 		"""Enumerate the devices, then the interfaces one exports.
 
-		Probed with just the scheme it lists the connected devices as ``riusb://<serial>``. Probed with a
-		device it walks the interfaces and returns one ``riusb://<serial>/<path>/<to>/<interface>`` URI per
-		interface, carrying its protocol name and version as ``p``/``pv``.
+		Probed with just the scheme it lists the connected devices as ``riusb://<hostname>``, or as
+		``riusb://<serial>`` (the USB serial number) when the device publishes no hostname or more devices share
+		it. Probed with a device it walks the interfaces and returns one ``riusb://<device>/<path>/<to>/<interface>``
+		URI per interface, carrying its protocol name and version as ``p``/``pv``.
 		"""
 		if uri.host:
 			return cls.probe_interfaces(uri)
 		usb, devices = cls._devices(uri)
+		found = [(_hostname(usb, dev), _serial(usb, dev)) for dev in devices]
+		hostnames = [h.lower() for h, _s in found if h]
 		query = uri.query_string()
 		uris = []
-		for dev in devices:
-			serial = _serial(usb, dev)
-			if serial is None:
+		for hostname, serial in found:
+			if hostname and hostnames.count(hostname.lower()) == 1 and re.fullmatch(r'[A-Za-z0-9.-]+', hostname):
+				host = hostname
+			elif serial:
+				host = serial
+			else:
 				continue
-			uris.append('riusb://%s%s' % (serial, '?' + query if query else ''))
+			uris.append('riusb://%s%s' % (host, '?' + query if query else ''))
 		return uris
 
 	def _start(self):
