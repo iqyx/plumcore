@@ -84,6 +84,7 @@ enum iservicelocator_type {
 	ISERVICELOCATOR_TYPE_TCP,
 	ISERVICELOCATOR_TYPE_TLS,
 	ISERVICELOCATOR_TYPE_WIFI,
+	ISERVICELOCATOR_TYPE_USB_DEVICE,
 };
 
 struct iservicelocator_vmt {
