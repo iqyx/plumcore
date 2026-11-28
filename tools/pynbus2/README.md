@@ -251,7 +251,7 @@ with pynbus2.connect('rible://nwdaq-hh1') as nbus:
         print(repr(name), desc['p'], desc.get('pv'), desc['mtu'], desc['ms'])
 ```
 
-`pynbus2-conf rible://nwdaq-hh1 --list` prints the same list.
+`pynbus2-conf rible://nwdaq-hh1 --list` prints the same list, `pynbus2-conf rible:// --list` lists the bonded devices.
 
 The service UUIDs are the first 15 bytes of `sha256("RemoteInterfaceBle")` followed by an attribute
 selector: `…e700` service, `…e701` control, `…e702` data.
@@ -281,7 +281,8 @@ with pynbus2.connect('riusb:///conf') as nbus:
     reply = sock.request(cbor2.dumps({'c': 'stat', 'p': []}))
 ```
 
-`pynbus2-conf riusb:// --list` lists the interfaces of the first device found. On Linux the device must be
+`pynbus2-conf riusb:// --list` lists the connected devices as `riusb://<serial>`, `pynbus2-conf riusb://<serial>
+--list` the interfaces of one. On Linux the device must be
 accessible to the user, eg. with a udev rule in `/etc/udev/rules.d/70-plumcore.rules`:
 
 ```
