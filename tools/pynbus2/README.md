@@ -24,6 +24,7 @@ optional dependencies, installed with an extra (`pip install pynbus2[<extra>]`, 
 |----------|-------------------------------------|--------------------|
 | `serial` | `dgtext+serial`, `dgstream+serial`  | pyserial, cbor2    |
 | `ble`    | `dgble`, `rible`                    | SimplePyBLE ≥1.2, cbor2 |
+| `usb`    | `riusb`                             | pyusb ≥1.2 (libusb), cbor2 |
 | `swd`    | `swd`                               | pyocd, cbor2       |
 | `ssh`    | `ssh`                               | paramiko, cbor2    |
 | `proxy`  | the `pynbus2-ssh-proxy` service     | cbor2              |
@@ -242,7 +243,7 @@ with pynbus2.connect('rible://nwdaq-hh1/conf') as nbus:
 Without a path the transport walks all interfaces exported by the device and logs their descriptions.
 The root interface `""`, if the device has one, becomes the default destination, otherwise
 `nbus.socket()` returns an unconnected socket. The same list is returned by `nbus.walk()` as
-`(name, desc)` tuples on any `rible://` or `swd://` connection (other transports raise `NbusError`):
+`(name, desc)` tuples on any `rible://`, `riusb://` or `swd://` connection (other transports raise `NbusError`):
 
 ```python
 with pynbus2.connect('rible://nwdaq-hh1') as nbus:
@@ -254,6 +255,38 @@ with pynbus2.connect('rible://nwdaq-hh1') as nbus:
 
 The service UUIDs are the first 15 bytes of `sha256("RemoteInterfaceBle")` followed by an attribute
 selector: `…e700` service, `…e701` control, `…e702` data.
+
+### `riusb://` — RemoteInterface over USB (remote-interface-usb)
+
+Opens a session on a RemoteInterface exported by the firmware `services/remote-interface-usb` service. The
+device exposes a vendor specific USB interface (class `0xff`, subclass `0x52`, protocol `0x49`) with one bulk OUT
+and one bulk IN endpoint. Every USB transfer carries one message, a channel byte followed by the payload. Channel 0
+carries the same CBOR control commands as `rible://` (`walk`, `desc`, `open`, `close`) plus `reset`, which the
+transport sends on connect to close the channels a previous host left open. Needs the `usb` extra (pyusb on top of
+libusb, cbor2).
+
+```
+riusb://[<serial>][/<path>/<to>/<interface>][?vid=...&pid=...]
+```
+
+| part / query | meaning | default |
+|--------------|---------|---------|
+| host         | serial number of the device (the MCU unique ID in hex) | the first device found |
+| path         | interface name, the path components are joined with spaces | discover the interfaces |
+| `vid`, `pid` | USB vendor and product ID | `0x1209`, `0x0001` |
+
+```python
+with pynbus2.connect('riusb:///conf') as nbus:
+    sock = nbus.socket()
+    reply = sock.request(cbor2.dumps({'c': 'stat', 'p': []}))
+```
+
+`pynbus2-conf riusb:// --list` lists the interfaces of the first device found. On Linux the device must be
+accessible to the user, eg. with a udev rule in `/etc/udev/rules.d/70-plumcore.rules`:
+
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", MODE="0660", TAG+="uaccess"
+```
 
 ### `swd://` — debug probe, virtual services
 
@@ -370,6 +403,7 @@ pynbus2.probe('dgtext+serial:///dev/ttyUSB0')
 | `dgtext+serial`, `dgstream+serial` | serial ports | services heard advertising within 5 s |
 | `dgble`           | bonded BLE devices  | the proto-dgble service endpoints |
 | `rible`           | bonded BLE devices  | the exported interfaces |
+| `riusb`           | connected USB devices (by serial number) | the exported interfaces |
 | `swd`             | debug probes        | the virtual interfaces |
 | `ssh`             | hosts in `~/.ssh/config` | whatever the proxied transport probes (e.g. the BLE devices for `rible`) |
 | `udp6`            | not implemented     | not implemented |

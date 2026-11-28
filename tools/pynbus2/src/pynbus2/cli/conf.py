@@ -83,7 +83,7 @@ def main(argv=None):
 	)
 	add_common_args(parser)
 	parser.add_argument('-L', '--list', action='store_true',
-	                    help='list the interfaces exported by the device (rible:// only)')
+	                    help='list the interfaces exported by the device (rible://, riusb:// and swd:// only)')
 	parser.add_argument('-w', '--walk', type=str, nargs='?', const='', default=None, metavar='PATH',
 	                    help='walk and show the configuration tree at PATH, slash separated (default: root)')
 	parser.add_argument('-r', '--read', type=str, default=None, metavar='PATH',
