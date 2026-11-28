@@ -395,7 +395,7 @@ static void bus_reset(Stm32Usb *self, BaseType_t *woken) {
 		tx_abort(self, 0);
 	}
 	DEV(self)->DCFG &= ~USB_OTG_DCFG_DAD;
-	DEV(self)->DAINTMSK = (1UL << STM32_USB_EP_COUNT) - 1;
+	DEV(self)->DAINTMSK = ((1UL << STM32_USB_EP_COUNT) - 1) | (1UL << 16);
 
 	/* Full speed control endpoint, 64 byte packets (MPSIZ 0). */
 	IN_EP(self, 0)->DIEPCTL = USB_OTG_DIEPCTL_SNAK;
@@ -408,7 +408,7 @@ static void bus_reset(Stm32Usb *self, BaseType_t *woken) {
  * Interrupt handler
  **********************************************************************************************************************/
 
-static void rx_pop(Stm32Usb *self, uint32_t *ev, BaseType_t *woken) {
+static void rx_pop(Stm32Usb *self, BaseType_t *woken) {
 	uint32_t st = GLB(self)->GRXSTSP;
 	uint8_t n = st & USB_OTG_GRXSTSP_EPNUM_CHNUM;
 	size_t bcnt = (st & USB_OTG_GRXSTSP_BCNT) >> USB_OTG_GRXSTSP_BCNT_Pos;
@@ -431,8 +431,7 @@ static void rx_pop(Stm32Usb *self, uint32_t *ev, BaseType_t *woken) {
 			}
 			break;
 		case STM32_USB_PKTSTS_SETUP_DONE:
-			out_arm(self, 0);
-			*ev |= STM32_USB_EV_SETUP;
+			/* The setup stage is finished by the STUP interrupt, which follows this entry. */
 			break;
 		default:
 			fifo_read(self, NULL, bcnt);
@@ -455,7 +454,17 @@ void stm32_usb_irq_handler(Stm32Usb *self) {
 		GLB(self)->GINTSTS = USB_OTG_GINTSTS_ENUMDNE;
 	}
 	while (GLB(self)->GINTSTS & USB_OTG_GINTSTS_RXFLVL) {
-		rx_pop(self, &ev, &woken);
+		rx_pop(self, &woken);
+	}
+	if (st & USB_OTG_GINTSTS_OEPINT) {
+		uint32_t epint = OUT_EP(self, 0)->DOEPINT;
+		OUT_EP(self, 0)->DOEPINT = epint;
+		if (epint & USB_OTG_DOEPINT_STUP) {
+			/* The core NAKs both directions of the control endpoint once the setup stage is done, the endpoint
+			 * must be armed (and the NAK cleared) only now, otherwise the status stage OUT packet is NAKed. */
+			out_arm(self, 0);
+			ev |= STM32_USB_EV_SETUP;
+		}
 	}
 	if (st & USB_OTG_GINTSTS_IEPINT) {
 		uint32_t daint = DEV(self)->DAINT & DEV(self)->DAINTMSK & 0xffff;
@@ -1203,13 +1212,15 @@ static usb_device_ret_t device_start(UsbDevice *device) {
 	self->config = 0;
 	self->pending = 0;
 
-	/* OUT transfers are driven by the receive FIFO level, IN transfers by their completion. */
+	/* OUT transfers are driven by the receive FIFO level, IN transfers by their completion. Only the setup stage
+	 * done of the control endpoint is signalled by an OUT endpoint interrupt. */
 	DEV(self)->DIEPMSK = USB_OTG_DIEPMSK_XFRCM;
-	DEV(self)->DOEPMSK = 0;
+	DEV(self)->DOEPMSK = USB_OTG_DOEPMSK_STUPM;
 	DEV(self)->DAINTMSK = 0;
 	GLB(self)->GINTSTS = UINT32_MAX;
 	GLB(self)->GINTMSK = USB_OTG_GINTMSK_USBRST | USB_OTG_GINTMSK_ENUMDNEM | USB_OTG_GINTMSK_RXFLVLM |
-	                     USB_OTG_GINTMSK_IEPINT | USB_OTG_GINTMSK_USBSUSPM | USB_OTG_GINTMSK_WUIM;
+	                     USB_OTG_GINTMSK_IEPINT | USB_OTG_GINTMSK_OEPINT | USB_OTG_GINTMSK_USBSUSPM |
+	                     USB_OTG_GINTMSK_WUIM;
 	GLB(self)->GAHBCFG = USB_OTG_GAHBCFG_GINTMSK;
 
 	self->started = true;
