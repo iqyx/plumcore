@@ -74,6 +74,10 @@ struct remote_interface_usb_conf {
 	/** USB device controller the interface is added to. */
 	UsbDevice *usb;
 
+	/** Optional name published as the interface string descriptor, the host uses it to recognise the device.
+	 *  Must stay valid for the whole lifetime of the service. NULL publishes no interface string. */
+	const char *name;
+
 	/** Optional USB event callback. The service owns the device's single event callback, every event is
 	 *  forwarded here. NULL disables forwarding. */
 	usb_device_event_cb event_cb;

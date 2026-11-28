@@ -6,6 +6,9 @@
  * All rights reserved.
  */
 
+#include <string.h>
+#include <stdio.h>
+
 #include <main.h>
 
 #include <interfaces/servicelocator.h>
@@ -281,6 +284,58 @@ static app_ret_t app_load_conf(App *self) {
 	}
 	u_log(system_log, LOG_TYPE_INFO, U_LOG_MODULE_PREFIX("configuration loaded"));
 	return APP_RET_OK;
+}
+
+
+/* Read the string leaf @p leaf, a direct child of the Conf tree advertised as @p root. The returned @p val
+ * points to the node's own storage. Fails if the tree or the leaf does not exist or the leaf is not a string. */
+static conf_ret_t app_conf_str(const char *root, const char *leaf, union conf_val *val) {
+	Conf *node = NULL;
+	if (iservicelocator_query_name_type(locator, root, ISERVICELOCATOR_TYPE_CONF, (Interface **)&node) != ISERVICELOCATOR_RET_OK) {
+		return CONF_RET_FAILED;
+	}
+
+	/* Walk the children of the root looking for the leaf by name. */
+	Conf *child = NULL;
+	if (node->vmt->walk(node, CONF_DIR_CHILD, &child) != CONF_RET_OK) {
+		return CONF_RET_FAILED;
+	}
+	while (child != NULL) {
+		const char *name = NULL;
+		enum conf_type type = CONF_NONE;
+		enum conf_flag flags = 0;
+		if (child->vmt->stat(child, &name, &type, &flags) == CONF_RET_OK && name != NULL && !strcmp(name, leaf)) {
+			if (type != CONF_STR) {
+				return CONF_RET_FAILED;
+			}
+			return child->vmt->read(child, val);
+		}
+		if (child->vmt->walk(child, CONF_DIR_NEXT, &child) != CONF_RET_OK) {
+			break;
+		}
+	}
+
+	return CONF_RET_FAILED;
+}
+
+
+/* Build the device name "<hostname> (<sn>)", or just "<hostname>" when the /mib/sn string is missing or empty.
+ * The port name is used when the hostname is missing or empty. */
+static void app_setup_device_name(App *self) {
+	union conf_val hostname = {0};
+	if (app_conf_str("system", "hostname", &hostname) != CONF_RET_OK || hostname.str.len == 0) {
+		hostname.str.buf = PORT_NAME;
+		hostname.str.len = strlen(PORT_NAME);
+	}
+
+	/* Append the serial number in parentheses when the MIB holds a nonempty one. */
+	union conf_val sn = {0};
+	if (app_conf_str("mib", "sn", &sn) == CONF_RET_OK && sn.str.len > 0) {
+		snprintf(self->device_name, sizeof(self->device_name), "%.*s (%.*s)", (int)hostname.str.len,
+		         hostname.str.buf, (int)sn.str.len, sn.str.buf);
+	} else {
+		snprintf(self->device_name, sizeof(self->device_name), "%.*s", (int)hostname.str.len, hostname.str.buf);
+	}
 }
 
 
@@ -650,8 +705,11 @@ app_ret_t app_init(App *self) {
 	/* Create the RemoteInterfaces exported over BLE and USB. */
 	app_setup_remote(self);
 
-	/* Discover the BLE device and build the GATT server on it. Done last, the advertised name is built from
-	 * the hostname, which is known only after the configuration load. */
+	/* The device name advertised over BLE and USB is built from the hostname, which is known only after the
+	 * configuration load. */
+	app_setup_device_name(self);
+
+	/* Discover the BLE device and build the GATT server on it. */
 	app_ble_init(self);
 
 	/* Export the RemoteInterfaces over USB and connect the device to the bus. */

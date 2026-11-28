@@ -512,7 +512,7 @@ remote_interface_usb_ret_t remote_interface_usb_start(RemoteInterfaceUsb *self) 
 		.class = REMOTE_INTERFACE_USB_CLASS,
 		.subclass = REMOTE_INTERFACE_USB_SUBCLASS,
 		.protocol = REMOTE_INTERFACE_USB_PROTOCOL,
-		.name = "RemoteInterface",
+		.name = self->conf.name,
 	}, &self->iface) != USB_DEVICE_RET_OK) {
 		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot add the USB interface"));
 		goto err;

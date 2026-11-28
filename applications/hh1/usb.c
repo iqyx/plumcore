@@ -44,9 +44,11 @@ app_ret_t app_usb_init(App *self) {
 	}
 
 	/* Export all advertised RemoteInterfaces over USB. The transport owns the device event callback, the
-	 * application handler is forwarded to it. Its USB interface is added here, before the device is started. */
+	 * application handler is forwarded to it. Its USB interface is added here, before the device is started.
+	 * The interface string carries the device name, the host matches the device by it. */
 	if (remote_interface_usb_init(&self->ri_usb, &(const struct remote_interface_usb_conf) {
 		.usb = self->usb,
+		.name = self->device_name,
 		.event_cb = app_usb_event_handler,
 		.event_cb_ctx = self,
 	}) != REMOTE_INTERFACE_USB_RET_OK ||

@@ -9,9 +9,13 @@ the host side.
 
 ## USB layout
 
-One interface, class `0xff` (vendor specific), subclass `0x52`, protocol `0x49` (`'R'`, `'I'`), named
-`RemoteInterface`, with one bulk OUT and one bulk IN endpoint of 64 byte packets. No driver is needed on Linux, the
-host accesses the interface through libusb.
+One interface, class `0xff` (vendor specific), subclass `0x52`, protocol `0x49` (`'R'`, `'I'`), with one bulk OUT
+and one bulk IN endpoint of 64 byte packets. No driver is needed on Linux, the host accesses the interface through
+libusb.
+
+The interface string descriptor carries the optional `name` from the configuration, so the host can recognise the
+device without opening it. The hh1 application publishes its device name `<hostname> (<sn>)` there, the same name it
+advertises over BLE, the `riusb://` transport of pynbus2 matches the device by the hostname or the serial number.
 
 
 ## Framing

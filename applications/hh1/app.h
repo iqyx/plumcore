@@ -123,6 +123,10 @@ typedef struct {
 	/* Serial console stream advertised by the port. */
 	Stream *console;
 
+	/* Device name "<hostname> (<sn>)" built after the configuration load, advertised over BLE and published in
+	 * the USB interface string. */
+	char device_name[64];
+
 	/* Generic BLE device advertised by the port and the GATT server built on top of it (see ble.c). */
 	Ble *ble;
 
