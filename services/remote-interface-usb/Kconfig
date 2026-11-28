@@ -1,0 +1,14 @@
+config SERVICE_REMOTE_INTERFACE_USB
+	bool "USB transport for RemoteInterface services"
+	default n
+
+	config SERVICE_REMOTE_INTERFACE_USB_DEBUG
+		bool "Enable debug logging of control requests and data traffic"
+		default n
+		depends on SERVICE_REMOTE_INTERFACE_USB
+
+	config SERVICE_REMOTE_INTERFACE_USB_CHANNELS
+		int "Number of data channels (concurrently open sessions)"
+		default 4
+		range 1 255
+		depends on SERVICE_REMOTE_INTERFACE_USB

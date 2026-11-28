@@ -114,6 +114,7 @@ menu "Low-level platform drivers"
 		source "services/nbus2-switch/Kconfig"
 		source "services/stm32-gpio/Kconfig"
 		source "services/stm32-timer/Kconfig"
+		source "services/stm32-usb/Kconfig"
 	endmenu
 endmenu
 
@@ -731,6 +732,7 @@ menu "Communication protocols"
 		source "services/proto-dgble/Kconfig"
 		source "services/remote-interface-proxy/Kconfig"
 		source "services/remote-interface-ble/Kconfig"
+		source "services/remote-interface-usb/Kconfig"
 	endmenu
 
 	menu "Application layer protocols"
