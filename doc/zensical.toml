@@ -102,6 +102,7 @@ nav = [
         "interfaces/http.md",
         "interfaces/remote-interface.md",
         "interfaces/usb-device.md",
+        "interfaces/log.md",
     ] },
     { "Applications" = "applications.md" },
     { "Applets" = "applets.md" },

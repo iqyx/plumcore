@@ -423,10 +423,6 @@ menu "Data manipulation/evaluation/processing services"
 		bool "data-process framework for flow-graph like data processing"
 		default n
 
-	config SERVICE_USART_LOGGER
-		bool "USART logger service"
-		default y
-
 	config SERVICE_PLOG_PACKAGER
 		bool "Service for packaging PLOG messages into compressed blobs"
 		select LIB_HEATSHRINK
