@@ -46,6 +46,7 @@
 #include <services/system-conf/system-conf.h>
 #include <services/pm-generic/pm-generic.h>
 #include <interfaces/pm.h>
+#include <services/log-stream/log-stream.h>
 
 #if !defined(CONFIG_APP_BL)
 #include <services/ncn26010/ncn26010.h>
@@ -58,7 +59,6 @@
 #include <services/stm32-rtc/rtc.h>
 #include <services/stm32-sdmmc/stm32-sdmmc.h>
 #include <services/stm32-usb/stm32-usb.h>
-#include <services/log-stream/log-stream.h>
 #include <services/block-fat32/block-fat32.h>
 #include <interfaces/clock.h>
 #include <interfaces/applet.h>
