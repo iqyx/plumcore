@@ -95,8 +95,41 @@ log_format_ret_t log_format_next(const char **fmt, struct log_format_token *tok)
 			s++;
 		}
 	}
-	while (*s != '\0' && strchr("hljztL", *s) != NULL) {
-		s++;
+	switch (*s) {
+		case 'h':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_H;
+			if (*s == 'h') {
+				s++;
+				tok->length = LOG_FORMAT_LENGTH_HH;
+			}
+			break;
+		case 'l':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_L;
+			if (*s == 'l') {
+				s++;
+				tok->length = LOG_FORMAT_LENGTH_LL;
+			}
+			break;
+		case 'j':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_J;
+			break;
+		case 'z':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_Z;
+			break;
+		case 't':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_T;
+			break;
+		case 'L':
+			s++;
+			tok->length = LOG_FORMAT_LENGTH_BIG_L;
+			break;
+		default:
+			break;
 	}
 
 	switch (*s) {
@@ -371,9 +404,10 @@ log_format_ret_t log_format_render(Stream *out, const struct timespec *time, enu
 	    put_str(out, "] " ESC_BOLD) != LOG_FORMAT_RET_OK ||
 	    put_str(out, known_level ? level_colors[level] : "") != LOG_FORMAT_RET_OK ||
 	    put_str(out, known_level ? level_names[level] : "?") != LOG_FORMAT_RET_OK ||
-	    put_str(out, ": " ESC_RESET ESC_FG_YELLOW) != LOG_FORMAT_RET_OK ||
-	    put_str(out, module) != LOG_FORMAT_RET_OK ||
-	    put_str(out, ": " ESC_RESET) != LOG_FORMAT_RET_OK) {
+	    put_str(out, ": " ESC_RESET) != LOG_FORMAT_RET_OK ||
+	    (module[0] != '\0' && put_str(out, ESC_FG_YELLOW) != LOG_FORMAT_RET_OK) ||
+	    (module[0] != '\0' && put_str(out, module) != LOG_FORMAT_RET_OK) ||
+	    (module[0] != '\0' && put_str(out, ": " ESC_RESET) != LOG_FORMAT_RET_OK)) {
 		return LOG_FORMAT_RET_FAILED;
 	}
 

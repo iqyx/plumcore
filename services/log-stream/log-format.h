@@ -11,8 +11,9 @@
  * the code serializing the parameters and the code rendering them, so both agree on the parameter order.
  *
  * Supported conversions are %d, %i, %u, %x, %p, %s and %f with the '-' and '0' flags, a decimal field width and
- * a decimal precision. Length modifiers (h, l, ll, j, z, t, L) are accepted and ignored, the CBOR item carries
- * the actual width. Any other conversion is reported as LOG_FORMAT_CONV_UNKNOWN.
+ * a decimal precision. Length modifiers (hh, h, l, ll, j, z, t, L) are reported to the encoder which needs them to
+ * fetch the variadic argument, the formatter ignores them as the CBOR item carries the actual width. Any other
+ * conversion is reported as LOG_FORMAT_CONV_UNKNOWN.
  *
  * The default formatter renders a whole message including the timestamp, the level and the module name to
  * a Stream, coloured with ANSI escape sequences. It writes the message in pieces as it renders them, it uses no
@@ -58,6 +59,18 @@ enum log_format_conv {
 	LOG_FORMAT_CONV_UNKNOWN,
 };
 
+enum log_format_length {
+	LOG_FORMAT_LENGTH_NONE = 0,
+	LOG_FORMAT_LENGTH_HH,
+	LOG_FORMAT_LENGTH_H,
+	LOG_FORMAT_LENGTH_L,
+	LOG_FORMAT_LENGTH_LL,
+	LOG_FORMAT_LENGTH_J,
+	LOG_FORMAT_LENGTH_Z,
+	LOG_FORMAT_LENGTH_T,
+	LOG_FORMAT_LENGTH_BIG_L,
+};
+
 struct log_format_token {
 	enum log_format_conv conv;
 
@@ -73,6 +86,8 @@ struct log_format_token {
 	uint16_t width;
 	/** Precision, -1 if not specified. */
 	int16_t precision;
+	/** Length modifier of the argument. */
+	enum log_format_length length;
 };
 
 
@@ -90,7 +105,8 @@ log_format_ret_t log_format_next(const char **fmt, struct log_format_token *tok)
 /**
  * @brief Render a log message to a stream
  *
- * Renders the message as "[time] LEVEL: module: message" followed by CR LF. Missing or mistyped parameters are
+ * Renders the message as "[time] LEVEL: module: message" followed by CR LF, the module part is omitted if
+ * @p module is empty. Missing or mistyped parameters are
  * rendered as "?".
  *
  * @param out Stream to write to
