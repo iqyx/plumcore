@@ -1,0 +1,415 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Log message format string parser and default formatter
+ *
+ * Copyright (c) 2026, Marek Koza (qyx@krtko.org)
+ * All rights reserved.
+ */
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+#include <time.h>
+
+#include <interfaces/log.h>
+#include <interfaces/stream.h>
+
+#include <cbor.h>
+
+#include "log-format.h"
+
+
+#define ESC_RESET "\x1b[0m"
+#define ESC_BOLD "\x1b[1m"
+#define ESC_ERASE_LINE "\x1b[K"
+#define ESC_FG_RED "\x1b[31m"
+#define ESC_FG_GREEN "\x1b[32m"
+#define ESC_FG_YELLOW "\x1b[33m"
+#define ESC_FG_BLUE "\x1b[34m"
+#define ESC_FG_MAGENTA "\x1b[35m"
+#define ESC_FG_WHITE "\x1b[37m"
+
+#define LOG_FORMAT_FLOAT_PRECISION 6
+#define LOG_FORMAT_FLOAT_MAX_PRECISION 9
+
+static const char *const level_names[] = LOG_LEVEL_NAMES;
+static const char *const level_colors[] = {
+	ESC_FG_WHITE,
+	ESC_FG_GREEN,
+	ESC_FG_BLUE,
+	ESC_FG_YELLOW,
+	ESC_FG_MAGENTA,
+	ESC_FG_RED,
+	ESC_FG_RED,
+};
+
+
+log_format_ret_t log_format_next(const char **fmt, struct log_format_token *tok) {
+	const char *s = *fmt;
+
+	memset(tok, 0, sizeof(struct log_format_token));
+	tok->precision = -1;
+	tok->text = s;
+
+	if (*s == '\0') {
+		return LOG_FORMAT_RET_EOF;
+	}
+
+	if (*s != '%') {
+		while (*s != '\0' && *s != '%') {
+			s++;
+		}
+		tok->conv = LOG_FORMAT_CONV_TEXT;
+		tok->len = s - tok->text;
+		*fmt = s;
+		return LOG_FORMAT_RET_OK;
+	}
+	s++;
+
+	if (*s == '%') {
+		tok->conv = LOG_FORMAT_CONV_TEXT;
+		tok->text = s;
+		tok->len = 1;
+		*fmt = s + 1;
+		return LOG_FORMAT_RET_OK;
+	}
+
+	while (*s == '-' || *s == '0') {
+		if (*s == '-') {
+			tok->left = true;
+		} else {
+			tok->zero = true;
+		}
+		s++;
+	}
+	while (*s >= '0' && *s <= '9') {
+		tok->width = tok->width * 10 + (*s - '0');
+		s++;
+	}
+	if (*s == '.') {
+		s++;
+		tok->precision = 0;
+		while (*s >= '0' && *s <= '9') {
+			tok->precision = tok->precision * 10 + (*s - '0');
+			s++;
+		}
+	}
+	while (*s != '\0' && strchr("hljztL", *s) != NULL) {
+		s++;
+	}
+
+	switch (*s) {
+		case 'd':
+		case 'i':
+			tok->conv = LOG_FORMAT_CONV_INT;
+			break;
+		case 'u':
+			tok->conv = LOG_FORMAT_CONV_UINT;
+			break;
+		case 'x':
+			tok->conv = LOG_FORMAT_CONV_HEX;
+			break;
+		case 'p':
+			tok->conv = LOG_FORMAT_CONV_PTR;
+			break;
+		case 's':
+			tok->conv = LOG_FORMAT_CONV_STR;
+			break;
+		case 'f':
+			tok->conv = LOG_FORMAT_CONV_FLOAT;
+			break;
+		default:
+			tok->conv = LOG_FORMAT_CONV_UNKNOWN;
+			break;
+	}
+	if (*s != '\0') {
+		s++;
+	}
+
+	tok->len = s - tok->text;
+	*fmt = s;
+	return LOG_FORMAT_RET_OK;
+}
+
+
+static log_format_ret_t put(Stream *out, const char *s, size_t len) {
+	if (len == 0) {
+		return LOG_FORMAT_RET_OK;
+	}
+	if (out->vmt->write(out, s, len) != STREAM_RET_OK) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+	return LOG_FORMAT_RET_OK;
+}
+
+
+static log_format_ret_t put_str(Stream *out, const char *s) {
+	return put(out, s, strlen(s));
+}
+
+
+static log_format_ret_t pad(Stream *out, char c, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		if (put(out, &c, 1) != LOG_FORMAT_RET_OK) {
+			return LOG_FORMAT_RET_FAILED;
+		}
+	}
+	return LOG_FORMAT_RET_OK;
+}
+
+
+/* Write a prefix (sign, "0x") and a body padded to the field width of the token. */
+static log_format_ret_t put_field(Stream *out, const struct log_format_token *tok, const char *prefix,
+                                  size_t prefix_len, const char *body, size_t body_len) {
+	size_t len = prefix_len + body_len;
+	size_t fill = (tok->width > len) ? tok->width - len : 0;
+
+	if ((!tok->left && !tok->zero && pad(out, ' ', fill) != LOG_FORMAT_RET_OK) ||
+	    put(out, prefix, prefix_len) != LOG_FORMAT_RET_OK ||
+	    (!tok->left && tok->zero && pad(out, '0', fill) != LOG_FORMAT_RET_OK) ||
+	    put(out, body, body_len) != LOG_FORMAT_RET_OK ||
+	    (tok->left && pad(out, ' ', fill) != LOG_FORMAT_RET_OK)) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+	return LOG_FORMAT_RET_OK;
+}
+
+
+/* Render @p v right-aligned ending at @p end, return the position of the first digit. */
+static char *render_uint(char *end, uint64_t v, uint8_t base) {
+	char *p = end;
+	do {
+		*--p = "0123456789abcdef"[v % base];
+		v /= base;
+	} while (v > 0);
+	return p;
+}
+
+
+static log_format_ret_t put_int(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+	uint64_t v = 0;
+	if (cbor_value_get_raw_integer(it, &v) != CborNoError) {
+		return put(out, "?", 1);
+	}
+
+	/* A negative CBOR integer encodes -1 - v. */
+	bool neg = cbor_value_is_negative_integer(it);
+	if (neg) {
+		v++;
+	}
+
+	char buf[24];
+	char *end = buf + sizeof(buf);
+	char *p = render_uint(end, v, (tok->conv == LOG_FORMAT_CONV_HEX || tok->conv == LOG_FORMAT_CONV_PTR) ? 16 : 10);
+
+	if (tok->conv == LOG_FORMAT_CONV_PTR) {
+		return put_field(out, tok, "0x", 2, p, end - p);
+	}
+	return put_field(out, tok, "-", neg ? 1 : 0, p, end - p);
+}
+
+
+static log_format_ret_t put_float(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+	double v = 0.0;
+	if (cbor_value_is_double(it)) {
+		cbor_value_get_double(it, &v);
+	} else {
+		float f = 0.0f;
+		cbor_value_get_float(it, &f);
+		v = f;
+	}
+
+	size_t sign_len = signbit(v) ? 1 : 0;
+	if (isnan(v)) {
+		return put_field(out, tok, "-", 0, "nan", 3);
+	}
+	v = fabs(v);
+	if (isinf(v)) {
+		return put_field(out, tok, "-", sign_len, "inf", 3);
+	}
+
+	int16_t precision = (tok->precision < 0) ? LOG_FORMAT_FLOAT_PRECISION : tok->precision;
+	if (precision > LOG_FORMAT_FLOAT_MAX_PRECISION) {
+		precision = LOG_FORMAT_FLOAT_MAX_PRECISION;
+	}
+	uint64_t scale = 1;
+	for (int16_t i = 0; i < precision; i++) {
+		scale *= 10;
+	}
+
+	v += 0.5 / (double)scale;
+	if (v >= 18446744073709551616.0) {
+		return put_field(out, tok, "-", sign_len, "ovf", 3);
+	}
+	uint64_t ip = (uint64_t)v;
+	uint64_t frac = (uint64_t)((v - (double)ip) * (double)scale);
+	if (frac >= scale) {
+		frac = scale - 1;
+	}
+
+	char buf[32];
+	char *end = buf + sizeof(buf);
+	char *p = end;
+	if (precision > 0) {
+		for (int16_t i = 0; i < precision; i++) {
+			*--p = '0' + frac % 10;
+			frac /= 10;
+		}
+		*--p = '.';
+	}
+	p = render_uint(p, ip, 10);
+
+	return put_field(out, tok, "-", sign_len, p, end - p);
+}
+
+
+static log_format_ret_t put_text_string(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+	size_t len = 0;
+	CborValue s = *it;
+	if (cbor_value_calculate_string_length(it, &len) != CborNoError ||
+	    cbor_value_begin_string_iteration(&s) != CborNoError) {
+		return put(out, "?", 1);
+	}
+	if (tok->precision >= 0 && len > (size_t)tok->precision) {
+		len = tok->precision;
+	}
+	size_t fill = (tok->width > len) ? tok->width - len : 0;
+
+	if (!tok->left && pad(out, ' ', fill) != LOG_FORMAT_RET_OK) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+	size_t remaining = len;
+	while (remaining > 0) {
+		const char *chunk = NULL;
+		size_t chunk_len = 0;
+		if (cbor_value_get_text_string_chunk(&s, &chunk, &chunk_len, &s) != CborNoError || chunk == NULL) {
+			break;
+		}
+		if (chunk_len > remaining) {
+			chunk_len = remaining;
+		}
+		if (put(out, chunk, chunk_len) != LOG_FORMAT_RET_OK) {
+			return LOG_FORMAT_RET_FAILED;
+		}
+		remaining -= chunk_len;
+	}
+	if (tok->left && pad(out, ' ', fill) != LOG_FORMAT_RET_OK) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+	return LOG_FORMAT_RET_OK;
+}
+
+
+/* Render a single parameter, "?" if its type does not match the conversion. */
+static log_format_ret_t put_param(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+	switch (tok->conv) {
+		case LOG_FORMAT_CONV_INT:
+		case LOG_FORMAT_CONV_UINT:
+		case LOG_FORMAT_CONV_HEX:
+		case LOG_FORMAT_CONV_PTR:
+			if (cbor_value_is_integer(it)) {
+				return put_int(out, tok, it);
+			}
+			break;
+		case LOG_FORMAT_CONV_STR:
+			if (cbor_value_is_text_string(it)) {
+				return put_text_string(out, tok, it);
+			}
+			if (cbor_value_is_null(it)) {
+				return put_field(out, tok, "", 0, "(null)", 6);
+			}
+			break;
+		case LOG_FORMAT_CONV_FLOAT:
+			if (cbor_value_is_double(it) || cbor_value_is_float(it)) {
+				return put_float(out, tok, it);
+			}
+			break;
+		case LOG_FORMAT_CONV_UNKNOWN:
+			return put(out, tok->text, tok->len);
+		default:
+			break;
+	}
+	return put(out, "?", 1);
+}
+
+
+static void fill_digits(char *s, uint32_t v, size_t n) {
+	while (n > 0) {
+		n--;
+		s[n] = '0' + v % 10;
+		v /= 10;
+	}
+}
+
+
+static log_format_ret_t put_time(Stream *out, const struct timespec *time) {
+	struct tm tm;
+	if (gmtime_r(&time->tv_sec, &tm) == NULL) {
+		return put(out, "?", 1);
+	}
+
+	char s[] = "0000-00-00T00:00:00Z";
+	fill_digits(&s[0], tm.tm_year + 1900, 4);
+	fill_digits(&s[5], tm.tm_mon + 1, 2);
+	fill_digits(&s[8], tm.tm_mday, 2);
+	fill_digits(&s[11], tm.tm_hour, 2);
+	fill_digits(&s[14], tm.tm_min, 2);
+	fill_digits(&s[17], tm.tm_sec, 2);
+
+	return put(out, s, sizeof(s) - 1);
+}
+
+
+log_format_ret_t log_format_render(Stream *out, const struct timespec *time, enum log_level level, const char *module,
+                                   const char *fmt, const void *args, size_t args_len) {
+	log_format_ret_t ret = LOG_FORMAT_RET_OK;
+
+	bool known_level = (size_t)level < sizeof(level_names) / sizeof(level_names[0]);
+	if (put_str(out, "\r" ESC_ERASE_LINE "[") != LOG_FORMAT_RET_OK ||
+	    (time != NULL && put_time(out, time) != LOG_FORMAT_RET_OK) ||
+	    put_str(out, "] " ESC_BOLD) != LOG_FORMAT_RET_OK ||
+	    put_str(out, known_level ? level_colors[level] : "") != LOG_FORMAT_RET_OK ||
+	    put_str(out, known_level ? level_names[level] : "?") != LOG_FORMAT_RET_OK ||
+	    put_str(out, ": " ESC_RESET ESC_FG_YELLOW) != LOG_FORMAT_RET_OK ||
+	    put_str(out, module) != LOG_FORMAT_RET_OK ||
+	    put_str(out, ": " ESC_RESET) != LOG_FORMAT_RET_OK) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+
+	/* Parameters are a sequence of top-level CBOR items, a parser is started at each of them. */
+	const uint8_t *pos = args;
+	const uint8_t *end = (args != NULL) ? pos + args_len : pos;
+
+	struct log_format_token tok;
+	while (log_format_next(&fmt, &tok) == LOG_FORMAT_RET_OK) {
+		log_format_ret_t r = LOG_FORMAT_RET_OK;
+		CborParser parser;
+		CborValue it;
+		if (tok.conv == LOG_FORMAT_CONV_TEXT) {
+			r = put(out, tok.text, tok.len);
+		} else if (pos >= end) {
+			r = put(out, "?", 1);
+		} else if (cbor_parser_init(pos, end - pos, 0, &parser, &it) != CborNoError) {
+			r = put(out, "?", 1);
+			pos = end;
+			ret = LOG_FORMAT_RET_BAD_ARG;
+		} else {
+			r = put_param(out, &tok, &it);
+			if (cbor_value_advance(&it) == CborNoError) {
+				pos = cbor_value_get_next_byte(&it);
+			} else {
+				pos = end;
+				ret = LOG_FORMAT_RET_BAD_ARG;
+			}
+		}
+		if (r != LOG_FORMAT_RET_OK) {
+			return LOG_FORMAT_RET_FAILED;
+		}
+	}
+
+	if (put_str(out, "\r\n") != LOG_FORMAT_RET_OK) {
+		return LOG_FORMAT_RET_FAILED;
+	}
+	return ret;
+}

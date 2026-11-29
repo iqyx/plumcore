@@ -416,6 +416,8 @@ menu "System services"
 		bool "Flash firmware updater"
 		default n
 
+	source "services/log-stream/Kconfig"
+
 endmenu
 
 menu "Data manipulation/evaluation/processing services"

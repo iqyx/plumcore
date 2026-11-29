@@ -1,0 +1,4 @@
+config SERVICE_LOG_STREAM
+	bool "Log sink writing formatted messages to a stream"
+	select LIB_TINYCBOR
+	default n

@@ -91,6 +91,7 @@ nav = [
         { "Generic system services" = [
             "services/plocator.md",
             "services/crash-mgr.md",
+            "services/log-stream.md",
             "services/object-store.md",
             "services/proto-dgtext.md",
         ] },
