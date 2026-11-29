@@ -57,6 +57,7 @@
 #include <services/stm32-rtc/rtc.h>
 #include <services/stm32-sdmmc/stm32-sdmmc.h>
 #include <services/stm32-usb/stm32-usb.h>
+#include <services/log-stream/log-stream.h>
 #include <services/block-fat32/block-fat32.h>
 #include <interfaces/clock.h>
 #include <interfaces/applet.h>
@@ -315,6 +316,21 @@ static void port_setup_console(void) {
 void uart4_isr(void);
 void uart4_isr(void) {
 	stm32_uart_interrupt_handler(&uart4);
+}
+
+
+/**********************************************************************************************************************
+ * Log output to the system console
+ **********************************************************************************************************************/
+
+LogStream log_stream;
+
+static void port_setup_log(void) {
+	struct log_stream_conf conf = {
+		.stream = &uart4.stream,
+	};
+	log_stream_init(&log_stream, &conf);
+	log_stream_start(&log_stream);
 }
 
 
@@ -1587,6 +1603,7 @@ int32_t port_init(void) {
 	stm32_gpio_init(&gpioe, (void *)GPIOE_BASE);
 
 	port_setup_console();
+	port_setup_log();
 #if !defined(CONFIG_APP_BL)
 	port_setup_nbus2();
 #endif
