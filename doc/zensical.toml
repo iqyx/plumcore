@@ -49,6 +49,7 @@ nav = [
             "services/shtc3.md",
             "services/si7006.md",
             "services/st67w611.md",
+            "services/stm32-usb.md",
             "services/tdk-accel.md",
         ] },
         { "DAQ and data processing services" = [
@@ -76,6 +77,7 @@ nav = [
             "services/nbus2.md",
             "services/remote-interface-proxy.md",
             "services/remote-interface-ble.md",
+            "services/remote-interface-usb.md",
         ] },
         { "Communication server/clients" = [
             "services/mqtt-file-download.md",
@@ -99,6 +101,7 @@ nav = [
         "interfaces/power.md",
         "interfaces/http.md",
         "interfaces/remote-interface.md",
+        "interfaces/usb-device.md",
     ] },
     { "Applications" = "applications.md" },
     { "Applets" = "applets.md" },

@@ -64,7 +64,7 @@ pynbus2-conf <uri> [--list] [--walk [PATH]] [--read PATH] [--write PATH VALUE] [
 | Option              | Purpose                                                                  |
 |---------------------|--------------------------------------------------------------------------|
 | `uri`               | nbus2 connection URI carrying the destination (see above)               |
-| `-L`, `--list`      | list the interfaces exported by the device (`rible://` only)             |
+| `-L`, `--list`      | list the interfaces exported by the device, or the devices found if the URI names none (`rible://`, `riusb://` and `swd://` only) |
 | `-w`, `--walk [PATH]` | walk and pretty-print the tree at `PATH` (slash separated; default root) |
 | `-r`, `--read PATH` | read a single node and print its raw value (script-friendly)            |
 | `-W`, `--write PATH VALUE` | write `VALUE` to the node at `PATH`                               |

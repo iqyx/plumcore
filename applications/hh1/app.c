@@ -6,6 +6,9 @@
  * All rights reserved.
  */
 
+#include <string.h>
+#include <stdio.h>
+
 #include <main.h>
 
 #include <interfaces/servicelocator.h>
@@ -284,6 +287,58 @@ static app_ret_t app_load_conf(App *self) {
 }
 
 
+/* Read the string leaf @p leaf, a direct child of the Conf tree advertised as @p root. The returned @p val
+ * points to the node's own storage. Fails if the tree or the leaf does not exist or the leaf is not a string. */
+static conf_ret_t app_conf_str(const char *root, const char *leaf, union conf_val *val) {
+	Conf *node = NULL;
+	if (iservicelocator_query_name_type(locator, root, ISERVICELOCATOR_TYPE_CONF, (Interface **)&node) != ISERVICELOCATOR_RET_OK) {
+		return CONF_RET_FAILED;
+	}
+
+	/* Walk the children of the root looking for the leaf by name. */
+	Conf *child = NULL;
+	if (node->vmt->walk(node, CONF_DIR_CHILD, &child) != CONF_RET_OK) {
+		return CONF_RET_FAILED;
+	}
+	while (child != NULL) {
+		const char *name = NULL;
+		enum conf_type type = CONF_NONE;
+		enum conf_flag flags = 0;
+		if (child->vmt->stat(child, &name, &type, &flags) == CONF_RET_OK && name != NULL && !strcmp(name, leaf)) {
+			if (type != CONF_STR) {
+				return CONF_RET_FAILED;
+			}
+			return child->vmt->read(child, val);
+		}
+		if (child->vmt->walk(child, CONF_DIR_NEXT, &child) != CONF_RET_OK) {
+			break;
+		}
+	}
+
+	return CONF_RET_FAILED;
+}
+
+
+/* Build the device name "<hostname> (<sn>)", or just "<hostname>" when the /mib/sn string is missing or empty.
+ * The port name is used when the hostname is missing or empty. */
+static void app_setup_device_name(App *self) {
+	union conf_val hostname = {0};
+	if (app_conf_str("system", "hostname", &hostname) != CONF_RET_OK || hostname.str.len == 0) {
+		hostname.str.buf = PORT_NAME;
+		hostname.str.len = strlen(PORT_NAME);
+	}
+
+	/* Append the serial number in parentheses when the MIB holds a nonempty one. */
+	union conf_val sn = {0};
+	if (app_conf_str("mib", "sn", &sn) == CONF_RET_OK && sn.str.len > 0) {
+		snprintf(self->device_name, sizeof(self->device_name), "%.*s (%.*s)", (int)hostname.str.len,
+		         hostname.str.buf, (int)sn.str.len, sn.str.buf);
+	} else {
+		snprintf(self->device_name, sizeof(self->device_name), "%.*s", (int)hostname.str.len, hostname.str.buf);
+	}
+}
+
+
 /* Publish the battery and charger sensors as sensor/<name> into the local message queue every second, so a BLE
  * client polling the message queue can read them. A sensor not found is skipped. */
 static app_ret_t app_setup_sensor_source(App *self) {
@@ -315,6 +370,90 @@ static app_ret_t app_setup_sensor_source(App *self) {
 	if (mq_sensor_source_start(&self->sensor_source) != MQ_SENSOR_SOURCE_RET_OK) {
 		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the sensor source"));
 		return APP_RET_FAILED;
+	}
+
+	return APP_RET_OK;
+}
+
+
+/* Create the RemoteInterface instances exported by the transports (BLE, USB): the remote configuration, this
+ * device's own flash and the local message queue. Done before the transports start, they size their message
+ * buffers from the advertised interfaces. */
+static app_ret_t app_setup_remote(App *self) {
+	/* Export the remote configuration protocol as a single-session RemoteInterface. proto-conf predates
+	 * RemoteInterface, so it is wired to the proxy's session Datagram. It runs with a NULL root, exposing
+	 * every Conf tree advertised via the service locator, each mounted under its (space-delimited) name. The
+	 * load and save commands run the conf-cbor jobs. */
+	if (remote_interface_proxy_init(&self->conf_proxy, &(const struct remote_interface_proxy_conf) {
+		.desc = {
+			.protocol = "conf",
+			.protocol_version = "1.0.0",
+			.mtu = CONFIG_SERVICE_PROTO_CONF_MAX_DATAGRAM_LEN,
+			.max_sessions = 1,
+			.session_idle_ms = 0,
+		},
+		.queue_len = 2,
+	}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the conf proxy"));
+		return APP_RET_FAILED;
+	}
+	if (proto_conf_init(&self->proto_conf, &(const struct proto_conf_conf) {
+		.d = &self->conf_proxy.sessions[0].dgram,
+		.root = NULL,
+		.load = &self->conf_cbor.jobs.load.job,
+		.save = &self->conf_cbor.jobs.save.job,
+	}) != PROTO_CONF_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start proto-conf"));
+		return APP_RET_FAILED;
+	}
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->conf_proxy.iface, "conf");
+
+	/* Export this device's own flash, served by nbus-flash, as "flash". */
+	if (remote_interface_proxy_init(&self->flash_proxy, &(const struct remote_interface_proxy_conf) {
+		.desc = {
+			.protocol = "flash",
+			.protocol_version = "1.0.0",
+			.mtu = NBUS_FLASH_RX_BUF_LEN,
+			.max_sessions = 1,
+			.session_idle_ms = 0,
+		},
+		.queue_len = 2,
+	}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the flash proxy"));
+		return APP_RET_FAILED;
+	}
+	if (nbus_flash_init(&self->nbus_flash, &self->flash_proxy.sessions[0].dgram) != NBUS_FLASH_RET_OK) {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start nbus-flash"));
+		return APP_RET_FAILED;
+	}
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->flash_proxy.iface, "flash");
+
+	/* Export the local message queue, served by the nbus-mq-poll bridge, as "mq". */
+	Mq *mq = NULL;
+	if (iservicelocator_query_type_id(locator, ISERVICELOCATOR_TYPE_MQ, 0, (Interface **)&mq) == ISERVICELOCATOR_RET_OK) {
+		if (remote_interface_proxy_init(&self->mq_proxy, &(const struct remote_interface_proxy_conf) {
+			.desc = {
+				.protocol = "mq",
+				.protocol_version = "1.0.0",
+				.mtu = NBUS_MQ_POLL_NBUS_BUF_LEN,
+				.max_sessions = 1,
+				.session_idle_ms = 0,
+			},
+			.queue_len = 2,
+		}) != REMOTE_INTERFACE_PROXY_RET_OK) {
+			u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("cannot start the mq proxy"));
+			return APP_RET_FAILED;
+		}
+		nbus_mq_poll_init(&self->nbus_mq_poll, &(const struct nbus_mq_poll_conf) {
+			.mq = mq,
+			.d = &self->mq_proxy.sessions[0].dgram,
+			.topic = "#",
+			.device_name = "nwdaq-main-hh1",
+		});
+		nbus_mq_poll_start(&self->nbus_mq_poll);
+		iservicelocator_add(locator, ISERVICELOCATOR_TYPE_REMOTE_INTERFACE, (Interface *)&self->mq_proxy.iface, "mq");
+	} else {
+		u_log(system_log, LOG_TYPE_ERROR, U_LOG_MODULE_PREFIX("no message queue, mq not exported"));
 	}
 
 	return APP_RET_OK;
@@ -563,9 +702,18 @@ app_ret_t app_init(App *self) {
 		app_sensor_calibration_init(self);
 	#endif
 
-	/* Discover the BLE device and build the GATT server on it. Done last, the advertised name is built from
-	 * the hostname, which is known only after the configuration load. */
+	/* Create the RemoteInterfaces exported over BLE and USB. */
+	app_setup_remote(self);
+
+	/* The device name advertised over BLE and USB is built from the hostname, which is known only after the
+	 * configuration load. */
+	app_setup_device_name(self);
+
+	/* Discover the BLE device and build the GATT server on it. */
 	app_ble_init(self);
+
+	/* Export the RemoteInterfaces over USB and connect the device to the bus. */
+	app_usb_init(self);
 
 	/* Start the Wi-Fi link with the stored configuration, also after the configuration load. */
 	app_wifi_init(self);

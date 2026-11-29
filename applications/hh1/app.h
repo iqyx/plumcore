@@ -32,6 +32,8 @@
 #include <services/gui-wm-fs/gui-wm-fs.h>
 #include <interfaces/datagram.h>
 #include <services/remote-interface-ble/remote-interface-ble.h>
+#include <services/remote-interface-usb/remote-interface-usb.h>
+#include <interfaces/usb-device.h>
 #include <services/remote-interface-proxy/remote-interface-proxy.h>
 #include <services/proto-conf/proto-conf.h>
 #include <services/nbus-flash/nbus-flash.h>
@@ -121,6 +123,10 @@ typedef struct {
 	/* Serial console stream advertised by the port. */
 	Stream *console;
 
+	/* Device name "<hostname> (<sn>)" built after the configuration load, advertised over BLE and published in
+	 * the USB interface string. */
+	char device_name[64];
+
 	/* Generic BLE device advertised by the port and the GATT server built on top of it (see ble.c). */
 	Ble *ble;
 
@@ -130,6 +136,11 @@ typedef struct {
 
 	/* RemoteInterface transport owning the BLE device, exporting every advertised RemoteInterface. */
 	RemoteInterfaceBle ri_ble;
+
+	/* USB device advertised by the port and the RemoteInterface transport exporting every advertised
+	 * RemoteInterface over it (see usb.c). */
+	UsbDevice *usb;
+	RemoteInterfaceUsb ri_usb;
 
 	/* Remote configuration protocol exported as a single-session RemoteInterface. proto-conf runs with a
 	 * NULL root, so it exposes every Conf tree advertised via the service locator, each mounted under its
@@ -232,14 +243,25 @@ typedef struct {
 /**
  * @brief Discover the BLE device advertised by the port and build the GATT server on it.
  *
- * Sets up the event handler, device name, pairing security, the RemoteInterface transport and the
- * interfaces exported over it, the GAP appearance and starts advertising. Implemented in ble.c.
+ * Sets up the event handler, device name, pairing security, the RemoteInterface transport, the GAP appearance
+ * and starts advertising. Implemented in ble.c.
  *
  * @param self Instance of the application
  * @return APP_RET_FAILED if the BLE device was not found or setup failed,
  *         APP_RET_OK otherwise.
  */
 app_ret_t app_ble_init(App *self);
+
+/**
+ * @brief Discover the USB device advertised by the port and export the RemoteInterfaces over it.
+ *
+ * Starts the RemoteInterface USB transport and connects the device to the bus. Implemented in usb.c.
+ *
+ * @param self Instance of the application
+ * @return APP_RET_FAILED if the USB device was not found or setup failed,
+ *         APP_RET_OK otherwise.
+ */
+app_ret_t app_usb_init(App *self);
 
 /**
  * @brief Discover the Wi-Fi device advertised by the port and start the Wi-Fi link.

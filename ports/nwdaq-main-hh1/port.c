@@ -56,6 +56,7 @@
 #include <services/flash-cbor-mib/flash-cbor-mib.h>
 #include <services/stm32-rtc/rtc.h>
 #include <services/stm32-sdmmc/stm32-sdmmc.h>
+#include <services/stm32-usb/stm32-usb.h>
 #include <services/block-fat32/block-fat32.h>
 #include <interfaces/clock.h>
 #include <interfaces/applet.h>
@@ -1099,6 +1100,71 @@ static void port_setup_sdmmc(void) {
 
 
 /**********************************************************************************************************************
+ * USB device on OTG_FS
+ **********************************************************************************************************************/
+
+Stm32Usb usb;
+
+/* Serial number string descriptor, the 96 bit unique ID in hex. */
+static char usb_serial[UNIQUE_ID_REG_LEN * 2 + 1];
+
+/* DM on PA11, DP on PA12, AF10. The USB-C port is protected by a TCPP01-M12 left unpowered (PE8 not driven), so its
+ * dead battery Rd resistors make the port a 5 V sink without any MCU involvement. VBUS is not sensed. The device is
+ * only initialised here, it is connected to the bus by the application once its functions are added. */
+static void port_setup_usb(void) {
+	/* The OTG_FS kernel clock is the 48 MHz HSI48 (ICLK, shared with the SDMMC), trimmed by the CRS to the USB SOF
+	 * (the CRS default synchronisation source). Both are stopped again in D3. */
+	RCC->CR |= RCC_CR_HSI48ON;
+	while ((RCC->CR & RCC_CR_HSI48RDY) == 0) {
+		;
+	}
+	RCC->CCIPR1 &= ~RCC_CCIPR1_ICLKSEL;
+	RCC->APB1ENR1 |= RCC_APB1ENR1_CRSEN;
+	CRS->CR |= CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
+
+	/* VDDUSB is supplied from the 3.3 V rail, declare it valid to remove the USB isolation. */
+	PWR->SVMCR |= PWR_SVMCR_USV;
+
+	gpioa.pin[11].vmt->set_mode(&(gpioa.pin[11]), MODE_ALTERNATE);
+	gpioa.pin[11].vmt->set_pinmux(&(gpioa.pin[11]), 10);
+	gpioa.pin[11].vmt->set_ospeed(&(gpioa.pin[11]), OSPEED_VERYHIGH);
+	gpioa.pin[12].vmt->set_mode(&(gpioa.pin[12]), MODE_ALTERNATE);
+	gpioa.pin[12].vmt->set_pinmux(&(gpioa.pin[12]), 10);
+	gpioa.pin[12].vmt->set_ospeed(&(gpioa.pin[12]), OSPEED_VERYHIGH);
+
+	RCC->AHB2ENR1 |= RCC_AHB2ENR1_OTGEN;
+
+	const uint8_t *uid = UNIQUE_ID_REG;
+	for (size_t i = 0; i < UNIQUE_ID_REG_LEN; i++) {
+		snprintf(&usb_serial[i * 2], 3, "%02x", uid[i]);
+	}
+
+	stm32_usb_init(&usb, &(const struct stm32_usb_conf) {
+		.mmio_base = USB_OTG_FS,
+		.vid = 0x1209,
+		.pid = 0x0001,
+		.bcd_device = 0x0100,
+		.manufacturer = "plumCore",
+		.product = PORT_NAME,
+		.serial = usb_serial,
+		.self_powered = true,
+		.max_power_ma = 100,
+	});
+
+	NVIC_SetPriority(OTG_FS_IRQn, 7);
+	NVIC_EnableIRQ(OTG_FS_IRQn);
+
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_USB_DEVICE, (Interface *)&usb.device, "usb");
+}
+
+
+void usb_isr(void);
+void usb_isr(void) {
+	stm32_usb_irq_handler(&usb);
+}
+
+
+/**********************************************************************************************************************
  * BQ27441-G1 battery fuel gauge on the power management I2C bus
  **********************************************************************************************************************/
 
@@ -1409,6 +1475,11 @@ static pm_generic_ret_t pm_d2_to_d3(void *ctx) {
 	nbus2_shdn_gpio->vmt->set(nbus2_shdn_gpio, true);
 	vbus_lp_en_gpio->vmt->set(vbus_lp_en_gpio, false);
 
+	/* Disconnect the USB device before gating its bus clock and the HSI48 kernel clock. */
+	stm32_usb_stop(&usb);
+	RCC->AHB2ENR1 &= ~RCC_AHB2ENR1_OTGEN;
+	RCC->APB1ENR1 &= ~RCC_APB1ENR1_CRSEN;
+
 	/* Stop the SD card driver before gating the SDMMC and HSI48 clocks, then power the card down
 	 * (active-low power enable). */
 	stm32_sdmmc_stop(&sdmmc1);
@@ -1533,6 +1604,7 @@ int32_t port_init(void) {
 	port_setup_charger();
 	port_setup_vbus_lp();
 	port_setup_sdmmc();
+	port_setup_usb();
 	port_setup_fuel_gauge();
 	port_setup_accel();
 	port_setup_thermo();

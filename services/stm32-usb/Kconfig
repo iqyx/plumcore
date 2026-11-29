@@ -1,0 +1,8 @@
+config SERVICE_STM32_USB
+	bool "STM32 USB OTG FS device controller driver"
+	default n
+
+	config SERVICE_STM32_USB_DEBUG
+		bool "Enable debug logging of the control requests"
+		default n
+		depends on SERVICE_STM32_USB

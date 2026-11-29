@@ -14,7 +14,8 @@ import sys
 from colorama import Fore, Style
 
 from . import add_common_args, init_logging, connect_socket, fail
-from .. import connect
+from .. import connect, probe
+from ..uri import parse_uri
 from ..conf import ConfClient, ConfError, parse_value, TYPE_NAMES, CONF_NONE, CONF_SUBTREE
 
 
@@ -66,6 +67,11 @@ def write(client, path, value_str):
 
 
 def list_interfaces(uri):
+	# Without a device in the URI, list the devices the transport finds instead.
+	if not parse_uri(uri).host:
+		for device in probe(uri):
+			print(device)
+		return
 	with connect(uri) as nbus:
 		for name, desc in nbus.walk():
 			pv = desc.get('pv')
@@ -78,12 +84,14 @@ def main(argv=None):
 		description='Walk, read and write the configuration tree of a device exported by proto-conf.',
 		epilog='example: pynbus2-conf udp6:///00010002/3 --walk\n'
 		       '         pynbus2-conf rible://nwdaq-hh1/conf --walk\n'
-		       '         pynbus2-conf rible://nwdaq-hh1 --list',
+		       '         pynbus2-conf rible://nwdaq-hh1 --list\n'
+		       '         pynbus2-conf riusb:// --list',
 		formatter_class=argparse.RawDescriptionHelpFormatter,
 	)
 	add_common_args(parser)
 	parser.add_argument('-L', '--list', action='store_true',
-	                    help='list the interfaces exported by the device (rible:// only)')
+	                    help='list the interfaces exported by the device, or the devices found if the URI names none '
+	                         '(rible://, riusb:// and swd:// only)')
 	parser.add_argument('-w', '--walk', type=str, nargs='?', const='', default=None, metavar='PATH',
 	                    help='walk and show the configuration tree at PATH, slash separated (default: root)')
 	parser.add_argument('-r', '--read', type=str, default=None, metavar='PATH',
