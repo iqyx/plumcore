@@ -468,7 +468,7 @@ static applet_ret_t updater_download(struct updater *self, Http *http, size_t vo
 	}
 
 	/* The download progress is logged every 10 %. */
-	struct log_cbuffer *log = (self->args->logger != NULL) ? self->args->logger : system_log;
+	Log *log = (self->args->logger != NULL) ? self->args->logger : system_log;
 	TickType_t start = xTaskGetTickCount();
 	size_t log_step = (total >= 10) ? total / 10 : 1;
 	size_t log_next = log_step;

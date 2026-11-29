@@ -31,7 +31,7 @@
 #include <interfaces/painter.h>
 #include <interfaces/window.h>
 #include <interfaces/conf.h>
-#include "system_log.h"
+#include <interfaces/log.h>
 
 typedef enum applet_ret {
 	APPLET_RET_OK = 0,
@@ -52,7 +52,7 @@ enum applet_type {
 struct applet_args {
 	Stream *stdio;
 	/** @todo logger */
-	struct log_cbuffer *logger;
+	Log *logger;
 
 	/** Framebuffer the applet draws its GUI into (optional, may be NULL). */
 	Fb *fb;

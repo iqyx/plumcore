@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <stm32u5xx.h>
 
@@ -306,10 +307,8 @@ static void port_setup_console(void) {
 	NVIC_SetPriority(UART4_IRQn, 7);
 	NVIC_EnableIRQ(UART4_IRQn);
 
-	/* Advertise the console stream output and set it as default for log output. */
-	Stream *console = &uart4.stream;
-	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)console, "console");
-	u_log_set_stream(console);
+	/* Advertise the console stream output. */
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)&uart4.stream, "console");
 }
 
 
@@ -331,6 +330,7 @@ static void port_setup_log(void) {
 	};
 	log_stream_init(&log_stream, &conf);
 	log_stream_start(&log_stream);
+	system_log = &log_stream.log;
 }
 
 
@@ -536,6 +536,7 @@ static void port_setup_rtc(void) {
 		return;
 	}
 	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_CLOCK, (Interface *)&rtc.clock, "rtc");
+	u_log_set_clock(&rtc.clock);
 #if defined(CONFIG_SERVICE_STM32_RTC_CONF)
 	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_CONF, (Interface *)&rtc.conf_tree.rtc.conf, "device clock rtc");
 #endif

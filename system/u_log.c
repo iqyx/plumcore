@@ -1,250 +1,171 @@
-/**
- * uBLoad logging services
+/* SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Copyright (C) 2015, Marek Koza, qyx@krtko.org
+ * System logging front end
  *
- * This file is part of uMesh node firmware (http://qyx.krtko.org/projects/umesh)
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2015-2026, Marek Koza (qyx@krtko.org)
+ * All rights reserved.
  */
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
-#include <stdio.h>
 #include <stdarg.h>
+#include <time.h>
+
+#include <interfaces/log.h>
+#include <interfaces/clock.h>
+
+#include <cbor.h>
+#include <log-format.h>
 
 #include "u_log.h"
-#include "u_assert.h"
-#include "system_log.h"
-#include "port.h"
-#include <interfaces/stream.h>
-// #include "lineedit.h"
-#include "interface_rtc.h"
 
 
-#if PORT_CLOG == true
-	struct log_cbuffer *system_log;
-#endif
+#define U_LOG_ARGS_SIZE 128
+
+Log *system_log = NULL;
+static Clock *u_log_clock = NULL;
 
 
-int32_t u_log_init(void) {
-
-	uint8_t *clog_pos = (void *)PORT_CLOG_BASE;
-	system_log = (struct log_cbuffer *)clog_pos;
-
-	/* TODO: move to more proper place. */
-	system_log->print_handler = NULL;
-	system_log->print_handler_ctx = NULL;
-	system_log->time_handler = NULL;
-	system_log->time_handler_ctx = NULL;
-
-	#if PORT_CLOG_REUSE == false
-		uint8_t *log_data = (uint8_t *)(clog_pos + sizeof(struct log_cbuffer));
-
-		log_cbuffer_init(system_log, log_data, PORT_CLOG_SIZE - sizeof(struct log_cbuffer));
-	#endif
-
-	return U_LOG_INIT_OK;
+void u_log_set_clock(Clock *clock) {
+	u_log_clock = clock;
 }
 
 
-/**
- * u_assert macro from u_assert.h is using this function to output assertion
- * failure messages. If system circular log is enabled, redirect them there.
- *
- * TODO: should be moved to u_assert.c
- */
-#if PORT_CLOG == true
-
-	int u_assert_func(const char *expr, const char *fname, int line) {
-
-		if (system_log != NULL) {
-			u_log(system_log, LOG_TYPE_ASSERT,
-				"Assertion '%s' failed at %s:%d", expr, fname, line);
-		}
-		return 1;
-	}
-#else
-	int u_assert_func(const char *expr, const char *fname, int line) {
-		(void)expr;
-		(void)fname;
-		(void)line;
-		return 1;
-	}
-#endif
-
-
-/* TODO: include this function in the stream interface directly. */
-static void u_log_stream_print(Stream *stream, const char *s) {
-	/* Do not use assert here. */
-	if (stream == NULL || s == NULL) {
-		return;
-	}
-	/* TODO: replace 200 with a config value. */
-	stream->vmt->write(stream, (const void *)s, strnlen(s, 200));
-}
-
-
-/* Emit a single already-formatted log line to the output stream, prepending the
- * timestamp, colour and severity label. Shared by the live logging path
- * (u_log_write) and the on-demand circular-buffer history dump (u_log_print_handler). */
-static void u_log_emit(Stream *stream, uint8_t header, uint32_t time, struct interface_rtc *rtc, const char *msg) {
-	if (stream == NULL || msg == NULL) {
-		return;
-	}
-
-	char s[30] = {0};
-
-	if (rtc != NULL) {
-		struct interface_rtc_datetime_t datetime;
-		interface_rtc_int_to_datetime(rtc, &datetime, time);
-		interface_rtc_datetime_to_str(rtc, s, sizeof(s), &datetime);
-	}
-
-	u_log_stream_print(stream, "\r" "\x1b[K");
-	u_log_stream_print(stream, "[");
-	u_log_stream_print(stream, s);
-	u_log_stream_print(stream, "] ");
-
-	u_log_stream_print(stream, "\x1b[1m");
-	switch (header & 0x0f) {
-		case LOG_TYPE_NULL:
-			u_log_stream_print(stream, "\r\n");
-			return;
-
-		case LOG_TYPE_INFO:
-			u_log_stream_print(stream, "\x1b[34m" "INFO: ");
-			break;
-
-		case LOG_TYPE_DEBUG:
-			u_log_stream_print(stream, "\x1b[32m" "DEBUG: ");
-			break;
-
-		case LOG_TYPE_WARN:
-			u_log_stream_print(stream, "\x1b[33m" "WARNING: ");
-			break;
-
-		case LOG_TYPE_ERROR:
-			u_log_stream_print(stream, "\x1b[35m" "ERROR: ");
-			break;
-
-		case LOG_TYPE_CRIT:
-			u_log_stream_print(stream, "\x1b[31m" "CRITICAL: ");
-			break;
-
-		case LOG_TYPE_ASSERT:
-			u_log_stream_print(stream, "\x1b[31m" "ASSERT: ");
-			break;
-
+static int64_t u_log_arg_int(const struct log_format_token *tok, va_list *ap) {
+	switch (tok->length) {
+		case LOG_FORMAT_LENGTH_HH:
+			return (signed char)va_arg(*ap, int);
+		case LOG_FORMAT_LENGTH_H:
+			return (short)va_arg(*ap, int);
+		case LOG_FORMAT_LENGTH_L:
+			return va_arg(*ap, long);
+		case LOG_FORMAT_LENGTH_LL:
+			return va_arg(*ap, long long);
+		case LOG_FORMAT_LENGTH_J:
+			return va_arg(*ap, intmax_t);
+		case LOG_FORMAT_LENGTH_Z:
+			return (int64_t)va_arg(*ap, size_t);
+		case LOG_FORMAT_LENGTH_T:
+			return va_arg(*ap, ptrdiff_t);
 		default:
-			u_log_stream_print(stream, "?: ");
+			return va_arg(*ap, int);
+	}
+}
+
+
+static uint64_t u_log_arg_uint(const struct log_format_token *tok, va_list *ap) {
+	switch (tok->length) {
+		case LOG_FORMAT_LENGTH_HH:
+			return (unsigned char)va_arg(*ap, unsigned int);
+		case LOG_FORMAT_LENGTH_H:
+			return (unsigned short)va_arg(*ap, unsigned int);
+		case LOG_FORMAT_LENGTH_L:
+			return va_arg(*ap, unsigned long);
+		case LOG_FORMAT_LENGTH_LL:
+			return va_arg(*ap, unsigned long long);
+		case LOG_FORMAT_LENGTH_J:
+			return va_arg(*ap, uintmax_t);
+		case LOG_FORMAT_LENGTH_Z:
+			return va_arg(*ap, size_t);
+		case LOG_FORMAT_LENGTH_T:
+			return (uint64_t)va_arg(*ap, ptrdiff_t);
+		default:
+			return va_arg(*ap, unsigned int);
+	}
+}
+
+
+/* Size of a CBOR item header for a length or a value of @p n. */
+static size_t u_log_cbor_header_size(size_t n) {
+	if (n < 24) {
+		return 1;
+	}
+	if (n < 256) {
+		return 2;
+	}
+	if (n < 65536) {
+		return 3;
+	}
+	return 5;
+}
+
+
+/* Fetch the argument of a single conversion and encode it. A string is truncated to the space left. */
+static CborError u_log_encode_arg(CborEncoder *enc, size_t avail, const struct log_format_token *tok, va_list *ap) {
+	switch (tok->conv) {
+		case LOG_FORMAT_CONV_INT:
+			return cbor_encode_int(enc, u_log_arg_int(tok, ap));
+		case LOG_FORMAT_CONV_UINT:
+		case LOG_FORMAT_CONV_HEX:
+			return cbor_encode_uint(enc, u_log_arg_uint(tok, ap));
+		case LOG_FORMAT_CONV_PTR:
+			return cbor_encode_uint(enc, (uintptr_t)va_arg(*ap, void *));
+		case LOG_FORMAT_CONV_FLOAT: {
+			double v = (tok->length == LOG_FORMAT_LENGTH_BIG_L) ? (double)va_arg(*ap, long double) : va_arg(*ap, double);
+			/* Use the shorter single precision encoding if it represents the value exactly. */
+			if ((double)(float)v == v) {
+				return cbor_encode_float(enc, (float)v);
+			}
+			return cbor_encode_double(enc, v);
+		}
+		case LOG_FORMAT_CONV_STR: {
+			const char *s = va_arg(*ap, const char *);
+			if (s == NULL) {
+				return cbor_encode_null(enc);
+			}
+			if (avail < 1) {
+				return CborErrorOutOfMemory;
+			}
+			size_t len = strlen(s);
+			size_t max = avail - u_log_cbor_header_size(avail);
+			if (len > max) {
+				len = max;
+			}
+			return cbor_encode_text_string(enc, s, len);
+		}
+		default:
+			(void)va_arg(*ap, int);
+			return cbor_encode_undefined(enc);
+	}
+}
+
+
+log_ret_t u_log(Log *log, enum log_level level, const char *fmt, ...) {
+	if (log == NULL || fmt == NULL) {
+		return LOG_RET_NULL;
+	}
+
+	struct timespec now;
+	struct timespec *time = NULL;
+	if (u_log_clock != NULL && u_log_clock->vmt->get != NULL &&
+	    u_log_clock->vmt->get(u_log_clock, &now) == CLOCK_RET_OK) {
+		time = &now;
+	}
+
+	uint8_t args[U_LOG_ARGS_SIZE];
+	CborEncoder enc;
+	cbor_encoder_init(&enc, args, sizeof(args), 0);
+
+	va_list ap;
+	va_start(ap, fmt);
+	const char *f = fmt;
+	struct log_format_token tok;
+	while (log_format_next(&f, &tok) == LOG_FORMAT_RET_OK) {
+		if (tok.conv == LOG_FORMAT_CONV_TEXT) {
+			continue;
+		}
+		/* Drop the item and the rest of the arguments if it does not fit, they are rendered as missing. */
+		CborEncoder saved = enc;
+		size_t avail = sizeof(args) - cbor_encoder_get_buffer_size(&enc, args);
+		if (u_log_encode_arg(&enc, avail, &tok, &ap) != CborNoError) {
+			enc = saved;
 			break;
+		}
 	}
-	u_log_stream_print(stream, "\x1b[0m");
-	u_log_stream_print(stream, msg);
-	u_log_stream_print(stream, "\r\n");
-}
+	va_end(ap);
 
-
-static void u_log_print_handler(struct log_cbuffer *buf, uint32_t pos, void *ctx) {
-	if (ctx == NULL || buf == NULL) {
-		return;
-	}
-
-	uint8_t header;
-	char *msg;
-	uint32_t time;
-
-	log_cbuffer_get_header(buf, pos, &header);
-	log_cbuffer_get_message(buf, pos, &msg);
-	log_cbuffer_get_time(buf, pos, &time);
-
-	u_log_emit((Stream *)ctx, header, time, (struct interface_rtc *)buf->time_handler_ctx, msg);
-}
-
-
-static void u_log_time_handler(struct log_cbuffer *buf, uint32_t *time, void *ctx) {
-	if (ctx == NULL || buf == NULL) {
-		return;
-	}
-
-	struct interface_rtc_datetime_t datetime;
-	interface_rtc_get_datetime((struct interface_rtc *)ctx, &datetime);
-	interface_rtc_datetime_to_int((struct interface_rtc *)ctx, time, &datetime);
-}
-
-
-int32_t u_log_set_stream(Stream *stream) {
-	if (u_assert(stream != NULL)) {
-		return U_LOG_SET_STREAM_FAILED;
-	}
-
-	#if PORT_CLOG == true
-		log_cbuffer_set_print_handler(system_log, u_log_print_handler, (void *)stream);
-	#endif
-
-	return U_LOG_SET_STREAM_OK;
-}
-
-
-int32_t u_log_set_rtc(struct interface_rtc *rtc) {
-	if (u_assert(rtc != NULL)) {
-		return U_LOG_SET_RTC_FAILED;
-	}
-
-	#if PORT_CLOG == true
-		log_cbuffer_set_time_handler(system_log, u_log_time_handler, (void *)rtc);
-	#endif
-
-	return U_LOG_SET_RTC_OK;
-}
-
-
-/**
- * Live logging entry point (the u_log() macro target).
- *
- * Formats the message and writes it directly to the configured output stream. The
- * circular log buffer is deliberately not used: log_cbuffer_append_msg()'s wrap-around
- * placement overruns PORT_CLOG_SIZE and corrupts adjacent .data. The control struct is
- * still kept valid so the stream/RTC handlers and the on-demand history dump keep working.
- */
-int32_t u_log_write(struct log_cbuffer *buf, uint8_t type, const char *fmt, ...) {
-	if (buf == NULL) {
-		return -1;
-	}
-
-	/* The output stream is stored as the print handler context by u_log_set_stream().
-	 * Until a stream is attached (early boot) messages are dropped, not buffered. */
-	Stream *stream = (Stream *)buf->print_handler_ctx;
-	if (stream == NULL) {
-		return 0;
-	}
-
-	char msg[LOG_CBUFFER_MSG_LEN_MAX];
-	va_list args;
-	va_start(args, fmt);
-	vsnprintf(msg, sizeof(msg), fmt, args);
-	va_end(args);
-
-	uint32_t time = 0;
-	if (buf->time_handler != NULL) {
-		buf->time_handler(buf, &time, buf->time_handler_ctx);
-	}
-
-	u_log_emit(stream, type, time, (struct interface_rtc *)buf->time_handler_ctx, msg);
-
-	return 0;
+	size_t len = cbor_encoder_get_buffer_size(&enc, args);
+	return log->vmt->log(log, time, level, "", fmt, (len > 0) ? args : NULL, len);
 }

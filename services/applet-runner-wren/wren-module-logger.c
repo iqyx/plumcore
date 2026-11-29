@@ -10,7 +10,7 @@
  * @file
  *
  * Preamble module exposing a `Logger` foreign class, a thin wrapper around a single log buffer
- * instance (like the C u_log() calls, which operate on a specific `struct log_cbuffer`, not a global).
+ * instance (like the C u_log() calls, which operate on a specific Log interface, not a global).
  * The applet does not construct one directly; it receives the instance wrapping its own log buffer
  * through `args.logger`. The instance methods write a log line at the usual severities, each tagged
  * with the applet name.
@@ -24,7 +24,7 @@
 
 /* The foreign data stored with a Logger instance: a borrowed pointer to the log buffer it writes to. */
 struct wren_module_logger {
-	struct log_cbuffer *log;
+	Log *log;
 };
 
 
@@ -37,7 +37,7 @@ static void wren_module_logger_allocate(WrenVM *vm) {
 
 
 /* Shared body of the four severity methods: write slot-1's message to the wrapped log buffer. */
-static void wren_module_logger_write(WrenVM *vm, uint8_t type) {
+static void wren_module_logger_write(WrenVM *vm, enum log_level type) {
 	struct wren_module_logger *self = wrenGetSlotForeign(vm, 0);
 	wren_module_log(self->log, wren_module_state(vm)->applet->name, type, wrenGetSlotString(vm, 1));
 }

@@ -21,5 +21,10 @@
 
 #include "port.h"
 #include "u_assert.h"
+#include "u_log.h"
 
 
+int u_assert_func(const char *expr, const char *fname, int line) {
+	u_log(system_log, LOG_TYPE_ASSERT, "Assertion '%s' failed at %s:%d", expr, fname, line);
+	return 1;
+}

@@ -80,7 +80,6 @@ static void init_task(void *p) {
 int main(void) {
 	platform_early_init();
 	port_early_init();
-	u_log_init();
 
 
 	xTaskCreate(init_task, "init", configMINIMAL_STACK_SIZE + 512, NULL, 1, NULL);
