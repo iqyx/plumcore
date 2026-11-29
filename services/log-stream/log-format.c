@@ -166,6 +166,8 @@ log_format_ret_t log_format_next(const char **fmt, struct log_format_token *tok)
 }
 
 
+/** @todo A message takes 10-20 stream writes (header pieces, literals, fields), each taking the stream TX mutex.
+ *        Consider a small line buffer or a write-many method of the Stream interface. */
 static log_format_ret_t put(Stream *out, const char *s, size_t len) {
 	if (len == 0) {
 		return LOG_FORMAT_RET_OK;
@@ -182,6 +184,7 @@ static log_format_ret_t put_str(Stream *out, const char *s) {
 }
 
 
+/** @todo Writes a single character per stream write, write the padding in chunks instead. */
 static log_format_ret_t pad(Stream *out, char c, size_t n) {
 	for (size_t i = 0; i < n; i++) {
 		if (put(out, &c, 1) != LOG_FORMAT_RET_OK) {
@@ -210,6 +213,8 @@ static log_format_ret_t put_field(Stream *out, const struct log_format_token *to
 
 
 /* Render @p v right-aligned ending at @p end, return the position of the first digit. */
+/** @todo Slow, every digit costs a 64-bit division and modulo (library calls, ~100+ cycles each). Use a 32-bit path
+ *        for values which fit and shifts for hexadecimal. */
 static char *render_uint(char *end, uint64_t v, uint8_t base) {
 	char *p = end;
 	do {
@@ -394,6 +399,8 @@ static log_format_ret_t put_time(Stream *out, const struct timespec *time) {
 }
 
 
+/** @todo The whole message is rendered in the context of the u_log() caller, including gmtime_r(). The caller blocks
+ *        on the stream once its TX buffer fills up. To be solved by a sink formatting from its own task. */
 log_format_ret_t log_format_render(Stream *out, const struct timespec *time, enum log_level level, const char *module,
                                    const char *fmt, const void *args, size_t args_len) {
 	log_format_ret_t ret = LOG_FORMAT_RET_OK;

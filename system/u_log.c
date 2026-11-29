@@ -105,6 +105,7 @@ static CborError u_log_encode_arg(CborEncoder *enc, size_t avail, const struct l
 		case LOG_FORMAT_CONV_FLOAT: {
 			double v = (tok->length == LOG_FORMAT_LENGTH_BIG_L) ? (double)va_arg(*ap, long double) : va_arg(*ap, double);
 			/* Use the shorter single precision encoding if it represents the value exactly. */
+			/** @todo The check is done in software (the FPU is single precision only), ~50-100 cycles per %f. */
 			if ((double)(float)v == v) {
 				return cbor_encode_float(enc, (float)v);
 			}
