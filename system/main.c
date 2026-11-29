@@ -49,6 +49,9 @@ IServiceLocator *locator;
 static void init_task(void *p) {
 	(void)p;
 
+	/* Buffer the log messages from now on, the port attaches the sinks once they are available. */
+	system_log_init();
+
 	/* First, initialize the service locator service. It is required to
 	 * advertise any port-specific devices and interfaces. */
 	if (plocator_init(&plocator) == PLOCATOR_RET_OK) {
