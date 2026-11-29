@@ -47,6 +47,7 @@
 #include <services/pm-generic/pm-generic.h>
 #include <interfaces/pm.h>
 #include <services/log-stream/log-stream.h>
+#include <services/log-router/log-router.h>
 
 #if !defined(CONFIG_APP_BL)
 #include <services/ncn26010/ncn26010.h>
@@ -330,7 +331,7 @@ static void port_setup_log(void) {
 	};
 	log_stream_init(&log_stream, &conf);
 	log_stream_start(&log_stream);
-	system_log = &log_stream.log;
+	log_router_add_sink(&log_router, &log_stream.log);
 }
 
 
