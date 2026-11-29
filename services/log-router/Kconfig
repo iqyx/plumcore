@@ -1,0 +1,16 @@
+config SERVICE_LOG_ROUTER
+	bool "Log router buffering messages and forwarding them to sinks"
+	select LIB_TINYCBOR
+	default y
+
+	config SERVICE_LOG_ROUTER_BUFFER_SIZE
+		int "Size of the circular message buffer in bytes"
+		default 4096
+		range 256 65536
+		depends on SERVICE_LOG_ROUTER
+
+	config SERVICE_LOG_ROUTER_MESSAGE_SIZE
+		int "Maximum size of the serialized message parameters in bytes, longer ones are truncated"
+		default 128
+		range 16 1024
+		depends on SERVICE_LOG_ROUTER

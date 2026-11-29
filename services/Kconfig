@@ -417,6 +417,7 @@ menu "System services"
 		default n
 
 	source "services/log-stream/Kconfig"
+	source "services/log-router/Kconfig"
 
 endmenu
 
