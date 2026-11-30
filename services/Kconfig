@@ -416,16 +416,15 @@ menu "System services"
 		bool "Flash firmware updater"
 		default n
 
+	source "services/log-stream/Kconfig"
+	source "services/log-router/Kconfig"
+
 endmenu
 
 menu "Data manipulation/evaluation/processing services"
 	config SERVICE_DATA_PROCESS
 		bool "data-process framework for flow-graph like data processing"
 		default n
-
-	config SERVICE_USART_LOGGER
-		bool "USART logger service"
-		default y
 
 	config SERVICE_PLOG_PACKAGER
 		bool "Service for packaging PLOG messages into compressed blobs"

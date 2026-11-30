@@ -139,6 +139,7 @@ clock_ret_t stm32_rtc_get(Stm32Rtc *self, struct timespec *time) {
 	time->tv_sec = stm32_rtc_mkutc(&ts);
 
 	/* The sub-second register counts down from PREDIV_S. */
+	/** @todo Slow 64-bit division (~100+ cycles), called for every u_log() message. */
 	uint32_t prediv_s = stm32_rtc_prediv_s();
 	time->tv_nsec = (uint64_t)(prediv_s - ssr) * 1000000000ULL / (prediv_s + 1);
 

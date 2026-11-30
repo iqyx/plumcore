@@ -56,6 +56,7 @@ Scope is the changed part of the plumCore framework:
 
 - services are shortened to `srv`
 - `kernel` for all changes in the microkernel and implementation of the basic IPC
+- `interface/name` - changes in the interface named `name` (`services/interfaces/name.h`)
 - `app/name` - changes in the application named `name`
 - `port/name` - changes in the corresponding port code
 - `plat/name` - changes in the corresponding platform code

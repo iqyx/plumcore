@@ -91,6 +91,8 @@ nav = [
         { "Generic system services" = [
             "services/plocator.md",
             "services/crash-mgr.md",
+            "services/log-router.md",
+            "services/log-stream.md",
             "services/object-store.md",
             "services/proto-dgtext.md",
         ] },
@@ -102,6 +104,7 @@ nav = [
         "interfaces/http.md",
         "interfaces/remote-interface.md",
         "interfaces/usb-device.md",
+        "interfaces/log.md",
     ] },
     { "Applications" = "applications.md" },
     { "Applets" = "applets.md" },

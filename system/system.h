@@ -25,4 +25,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* System log router (log-router.h), system_log points to it since system_log_init(). */
+typedef struct log_router LogRouter;
+extern LogRouter log_router;
+
+void system_log_init(void);
 void system_init(void);

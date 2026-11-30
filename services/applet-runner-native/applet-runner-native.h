@@ -35,7 +35,7 @@ struct applet_runner_native_conf {
 	/** Stream handed to the applet as its stdin/stdout for user interaction. */
 	Stream *stdio;
 	/** Log buffer the applet may write to. */
-	struct log_cbuffer *logger;
+	Log *logger;
 	/** Compositor used to create a window for the applet. NULL runs the applet windowless. */
 	FbCompositor *compositor;
 	/** Framebuffer handed to the applet when no compositor is used (direct framebuffer access). */

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <stm32u5xx.h>
 
@@ -45,6 +46,8 @@
 #include <services/system-conf/system-conf.h>
 #include <services/pm-generic/pm-generic.h>
 #include <interfaces/pm.h>
+#include <services/log-stream/log-stream.h>
+#include <services/log-router/log-router.h>
 
 #if !defined(CONFIG_APP_BL)
 #include <services/ncn26010/ncn26010.h>
@@ -305,16 +308,30 @@ static void port_setup_console(void) {
 	NVIC_SetPriority(UART4_IRQn, 7);
 	NVIC_EnableIRQ(UART4_IRQn);
 
-	/* Advertise the console stream output and set it as default for log output. */
-	Stream *console = &uart4.stream;
-	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)console, "console");
-	u_log_set_stream(console);
+	/* Advertise the console stream output. */
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)&uart4.stream, "console");
 }
 
 
 void uart4_isr(void);
 void uart4_isr(void) {
 	stm32_uart_interrupt_handler(&uart4);
+}
+
+
+/**********************************************************************************************************************
+ * Log output to the system console
+ **********************************************************************************************************************/
+
+LogStream log_stream;
+
+static void port_setup_log(void) {
+	struct log_stream_conf conf = {
+		.stream = &uart4.stream,
+	};
+	log_stream_init(&log_stream, &conf);
+	log_stream_start(&log_stream);
+	log_router_add_sink(&log_router, &log_stream.log);
 }
 
 
@@ -520,6 +537,7 @@ static void port_setup_rtc(void) {
 		return;
 	}
 	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_CLOCK, (Interface *)&rtc.clock, "rtc");
+	u_log_set_clock(&rtc.clock);
 #if defined(CONFIG_SERVICE_STM32_RTC_CONF)
 	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_CONF, (Interface *)&rtc.conf_tree.rtc.conf, "device clock rtc");
 #endif
@@ -1587,6 +1605,7 @@ int32_t port_init(void) {
 	stm32_gpio_init(&gpioe, (void *)GPIOE_BASE);
 
 	port_setup_console();
+	port_setup_log();
 #if !defined(CONFIG_APP_BL)
 	port_setup_nbus2();
 #endif

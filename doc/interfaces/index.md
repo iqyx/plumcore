@@ -16,6 +16,7 @@ nontrivial semantics have their own page:
 - [HTTP](http.md)
 - [Remote interface](remote-interface.md)
 - [USB device](usb-device.md)
+- [Log](log.md)
 
 
 ## Interface generations
@@ -25,9 +26,9 @@ modern style, older ones are migrated when they are reworked.
 
 | Generation | Interfaces | Characteristics |
 |------------|------------|-----------------|
-| Modern (reference) | `block`, `remote-interface`, `notify`, `job`, `http`, `tcp`, `tls`, `wifi`, `usb-device` | `const struct x_vmt`, `X *self`, documented methods and return codes, threading and state rules stated |
+| Modern (reference) | `block`, `remote-interface`, `notify`, `job`, `http`, `tcp`, `tls`, `wifi`, `usb-device`, `log` | `const struct x_vmt`, `X *self`, documented methods and return codes, threading and state rules stated |
 | Modern, less documented | `ble`, `pm`, `fs`, `conf`, `clock`, `ow`, `led`, `event`, `stream`, `flash`, `mux`, `can`, `beeper` | vmt layout is modern, per-method documentation is partial or missing |
 | Modern layout, undocumented | `adc`, `dac`, `sensor`, `datagram`, `gpio`, `pwm`, `spi`, `uart`, `i2c-bus`, `fb`, `painter`, `window`, `power`, `waveform-source`, `waveform-sink` | vmt layout is modern, methods carry no documentation |
-| Legacy | `servicelocator`, `radio`, `cellular`, `log`, `worn-log`, `lora`, `uxbbus`, `uxbdevice`, `uxbslot`, `measurement`, `clock/descriptor`, `radio-mac/*`, `plog/*` | `Interface` base from `interface.h`, `void *parent` as the first method argument, init/free helpers in a `.c` file |
+| Legacy | `servicelocator`, `radio`, `cellular`, `worn-log`, `lora`, `uxbbus`, `uxbdevice`, `uxbslot`, `measurement`, `clock/descriptor`, `radio-mac/*`, `plog/*` | `Interface` base from `interface.h`, `void *parent` as the first method argument, init/free helpers in a `.c` file |
 
 `applet.h` is a descriptor rather than a vmt interface (a static structure describing an applet).

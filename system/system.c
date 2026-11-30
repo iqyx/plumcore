@@ -32,6 +32,7 @@
 #include "config.h"
 
 #include "system.h"
+#include <log-router.h>
 #include "interfaces/servicelocator.h"
 
 #ifdef MODULE_NAME
@@ -119,6 +120,18 @@ static void system_plog_sensor_upload_init(void) {
 	plog_sensor_upload_init(&plog_sensor_upload, 1000);
 }
 #endif
+
+
+/**
+ * System log router. It is initialised in the init task before port_init(), the port attaches the sinks once they
+ * are available and they receive all the buffered messages.
+ */
+LogRouter log_router;
+
+void system_log_init(void) {
+	log_router_init(&log_router);
+	system_log = &log_router.log;
+}
 
 
 #if defined(CONFIG_SERVICE_DATA_PROCESS)

@@ -63,7 +63,7 @@ static inline struct wren_module_run_state *wren_module_state(WrenVM *vm) {
 /* Emit one log line to the given log buffer instance, tagged with the applet name so scripts are easy
  * to tell apart in the log. Mirrors the U_LOG_MODULE colouring. The log buffer is the applet's own
  * (args->logger), wrapped by the Logger module and reused by the runner's own VM callbacks. */
-static inline void wren_module_log(struct log_cbuffer *log, const char *name, uint8_t type, const char *msg) {
+static inline void wren_module_log(Log *log, const char *name, enum log_level type, const char *msg) {
 	if (log != NULL) {
 		u_log(log, type, "\x1b[33m%s: \x1b[0m%s", name, msg);
 	}
