@@ -2,6 +2,25 @@
  *
  * nwdaq-main-hh1 basic port (STM32U575VIT6)
  *
+ * I2C1 bus address map (7-bit addresses as reported by the bus scan). The LP581x/LP586x LED drivers append the two
+ * most significant register address bits to their 5-bit chip address, so each of them occupies four consecutive
+ * I2C addresses.
+ *
+ *   0x1e        LIS2HH12 accelerometer
+ *   0x20        PCAL6408A keypad GPIO expander, mounted on the keypad board (absent when it is not attached)
+ *   0x40-0x43   LP5862 top LED matrix driver (chip address 0x10, ADDR1/ADDR0 low)
+ *   0x50-0x53   LP5810A LCD backlight driver (chip address 0x14)
+ *   0x54-0x57   LP5862 broadcast (chip address 0x15), collides with LP5812B which therefore cannot be used
+ *   0x58-0x5b   LP5812C status RGB LED driver (chip address 0x16), or
+ *   0x5c-0x5f   LP5812D status RGB LED driver (chip address 0x17), populated on some boards instead of the C variant
+ *   0x6c-0x6f   LP581x broadcast (chip address 0x1b)
+ *   0x70        SHTC3 temperature/humidity sensor
+ *
+ * I2C2 bus address map:
+ *
+ *   0x55        BQ27441 battery fuel gauge
+ *   0x6b        BQ25798 battery charger
+ *
  * Copyright (c) 2026, Marek Koza (qyx@krtko.org)
  * All rights reserved.
  */
@@ -724,8 +743,10 @@ static lp586x_ret_t top_led_setup(GpioLed *led, size_t ch_base) {
 } \
 
 static void port_setup_leds(void) {
-	/* C variant of the LP5812 (chip address 0x16). Its 12 PWM channels drive four RGB LEDs. */
-	if (lp581x_init(&lp5812, &i2c1.bus, 0x16, LP581X_TYPE_LP5812) != LP581X_RET_OK) {
+	/* C variant of the LP5812 (chip address 0x16). Its 12 PWM channels drive four RGB LEDs. Some boards are
+	 * populated with the D variant (chip address 0x17) instead, try it if the C variant does not respond. */
+	if (lp581x_init(&lp5812, &i2c1.bus, 0x16, LP581X_TYPE_LP5812) != LP581X_RET_OK &&
+	    lp581x_init(&lp5812, &i2c1.bus, 0x17, LP581X_TYPE_LP5812) != LP581X_RET_OK) {
 		return;
 	}
 
