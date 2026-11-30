@@ -252,10 +252,22 @@ err:
 	 * always released so the bus never stays stuck. */
 	base->CR1 &= ~I2C_CR1_ALLIE;
 	if (ret == I2C_BUS_RET_NACK) {
-		/* A NACK is a normal slave response: the state machine is still healthy, so just release the bus
-		 * with a STOP and clear the pending flags. */
-		base->CR2 |= I2C_CR2_STOP;
-		base->ICR |= I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+		/* A NACK is a normal slave response: the state machine is still healthy and the peripheral generates
+		 * the STOP on its own. Do not request another one, a STOP bit left pending in CR2 aborts the next
+		 * transfer. Wait for the automatic STOP to complete instead and re-initialize if it never comes. */
+		xSemaphoreTake(self->wait_lock, 0);
+		while (!(base->ISR & I2C_ISR_STOPF)) {
+			base->CR1 |= I2C_CR1_STOPIE;
+			if (xSemaphoreTake(self->wait_lock, pdMS_TO_TICKS(self->timeout_ms)) != pdTRUE) {
+				break;
+			}
+		}
+		base->CR1 &= ~I2C_CR1_ALLIE;
+		if (base->ISR & I2C_ISR_STOPF) {
+			base->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+		} else {
+			stm32_i2c_bus_init(self);
+		}
 	} else {
 		/* A timeout or a bus/arbitration/overrun error means an expected TXIS/RXNE/TC event never arrived
 		 * and the peripheral state machine is wedged. A STOP alone does not recover it, so fully
