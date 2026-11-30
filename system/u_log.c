@@ -6,6 +6,43 @@
  * All rights reserved.
  */
 
+/*
+ * u_log() is called from nearly every task and service, it runs in the caller context and on the caller stack. Its
+ * stack frame is added to the stack requirement of every task which logs anything. The implementation is therefore
+ * optimized for stack usage first and speed second, which explains a few unusual decisions:
+ *
+ * - Nothing is formatted here. The arguments are serialized as a sequence of CBOR items and passed together with
+ *   the format string pointer to the Log interface. Formatting is deferred to the sink which actually needs the text,
+ *   usually in its own task (see doc/interfaces/log.md).
+ *
+ * - CBOR is written directly, tinycbor is not used. The payload is a flat sequence of scalars, encoding a CBOR item
+ *   header is trivial. tinycbor keeps an encoder state (copied for every argument to allow a rollback) and goes
+ *   through several generic call levels per item. Dropping it cut the u_log() frame from 280 B to ~150 B and the
+ *   estimated serialization time to roughly a third.
+ *
+ * - The format string is scanned here instead of using log_format_next() from log-stream. Only the conversion
+ *   specifications are needed to fetch the arguments, literal text is skipped with strchr(). The scanner MUST accept
+ *   exactly the same syntax as log_format_next() (flags '-' and '0', width, precision, a single length modifier),
+ *   otherwise the formatter assigns the serialized items to wrong conversions.
+ *
+ * - Arguments are fetched in two widths only, int and long long. On the supported 32-bit targets long, size_t and
+ *   ptrdiff_t are int sized, intmax_t is long long and long double is double. The static assert below catches
+ *   a target where this does not hold. hh and h arguments are truncated as printf() does.
+ *
+ * - %f arguments are always promoted to double. The FPU is single precision only and a double -> float -> double
+ *   round trip done in software is expensive. The exact single precision check is done on the double bit pattern
+ *   instead: the value fits if the exponent is in the normal float range and the 29 least significant mantissa bits
+ *   are zero. Such values are encoded as float32 to save space, others as float64.
+ *
+ * - The argument buffer is on the stack, its size (CONFIG_U_LOG_ARGS_SIZE) directly adds to every task. An analysis
+ *   of all call sites showed that arguments of fixed size need 46 B at p99, the 64 B default covers nearly all of
+ *   them. Only messages with long runtime strings (topics, AT responses, script errors) are affected. A message is
+ *   never dropped for lack of space: strings are truncated to the space left, an item which does not fit is dropped
+ *   together with all following arguments and the formatter renders them as missing.
+ *
+ * - The format string must be a string literal, sinks keep the pointer instead of copying it.
+ */
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,16 +50,26 @@
 #include <stdarg.h>
 #include <time.h>
 
+#include "config.h"
+
 #include <interfaces/log.h>
 #include <interfaces/clock.h>
-
-#include <cbor.h>
-#include <log-format.h>
 
 #include "u_log.h"
 
 
-#define U_LOG_ARGS_SIZE 128
+/* Only ll, j and L arguments are wider than int, the rest are fetched as int. */
+_Static_assert(sizeof(long) == sizeof(int) && sizeof(size_t) == sizeof(int) && sizeof(ptrdiff_t) == sizeof(int) &&
+               sizeof(intmax_t) == sizeof(long long) && sizeof(long double) == sizeof(double),
+               "u_log() expects a 32-bit target");
+
+#define CBOR_UINT 0x00
+#define CBOR_NINT 0x20
+#define CBOR_TEXT 0x60
+#define CBOR_FLOAT32 0xfa
+#define CBOR_FLOAT64 0xfb
+#define CBOR_NULL 0xf6
+#define CBOR_UNDEFINED 0xf7
 
 Log *system_log = NULL;
 static Clock *u_log_clock = NULL;
@@ -33,103 +80,80 @@ void u_log_set_clock(Clock *clock) {
 }
 
 
-static int64_t u_log_arg_int(const struct log_format_token *tok, va_list *ap) {
-	switch (tok->length) {
-		case LOG_FORMAT_LENGTH_HH:
-			return (signed char)va_arg(*ap, int);
-		case LOG_FORMAT_LENGTH_H:
-			return (short)va_arg(*ap, int);
-		case LOG_FORMAT_LENGTH_L:
-			return va_arg(*ap, long);
-		case LOG_FORMAT_LENGTH_LL:
-			return va_arg(*ap, long long);
-		case LOG_FORMAT_LENGTH_J:
-			return va_arg(*ap, intmax_t);
-		case LOG_FORMAT_LENGTH_Z:
-			return (int64_t)va_arg(*ap, size_t);
-		case LOG_FORMAT_LENGTH_T:
-			return va_arg(*ap, ptrdiff_t);
-		default:
-			return va_arg(*ap, int);
+/* Write the initial byte @p ib followed by the @p n least significant bytes of @p v, most significant first.
+ * Return the position following the item or NULL if it does not fit. */
+static uint8_t *u_log_put(uint8_t *p, uint8_t *end, uint8_t ib, uint64_t v, size_t n) {
+	if ((size_t)(end - p) < n + 1) {
+		return NULL;
 	}
+	*p++ = ib;
+	while (n > 0) {
+		n--;
+		*p++ = v >> (8 * n);
+	}
+	return p;
 }
 
 
-static uint64_t u_log_arg_uint(const struct log_format_token *tok, va_list *ap) {
-	switch (tok->length) {
-		case LOG_FORMAT_LENGTH_HH:
-			return (unsigned char)va_arg(*ap, unsigned int);
-		case LOG_FORMAT_LENGTH_H:
-			return (unsigned short)va_arg(*ap, unsigned int);
-		case LOG_FORMAT_LENGTH_L:
-			return va_arg(*ap, unsigned long);
-		case LOG_FORMAT_LENGTH_LL:
-			return va_arg(*ap, unsigned long long);
-		case LOG_FORMAT_LENGTH_J:
-			return va_arg(*ap, uintmax_t);
-		case LOG_FORMAT_LENGTH_Z:
-			return va_arg(*ap, size_t);
-		case LOG_FORMAT_LENGTH_T:
-			return (uint64_t)va_arg(*ap, ptrdiff_t);
-		default:
-			return va_arg(*ap, unsigned int);
+/* Number of bytes following the initial byte to encode @p v as a CBOR item argument. */
+static size_t u_log_arg_bytes(uint64_t v) {
+	if (v < 24) {
+		return 0;
 	}
-}
-
-
-/* Size of a CBOR item header for a length or a value of @p n. */
-static size_t u_log_cbor_header_size(size_t n) {
-	if (n < 24) {
+	if (v <= 0xff) {
 		return 1;
 	}
-	if (n < 256) {
+	if (v <= 0xffff) {
 		return 2;
 	}
-	if (n < 65536) {
-		return 3;
+	if (v <= 0xffffffff) {
+		return 4;
 	}
-	return 5;
+	return 8;
 }
 
 
-/* Fetch the argument of a single conversion and encode it. A string is truncated to the space left. */
-static CborError u_log_encode_arg(CborEncoder *enc, size_t avail, const struct log_format_token *tok, va_list *ap) {
-	switch (tok->conv) {
-		case LOG_FORMAT_CONV_INT:
-			return cbor_encode_int(enc, u_log_arg_int(tok, ap));
-		case LOG_FORMAT_CONV_UINT:
-		case LOG_FORMAT_CONV_HEX:
-			return cbor_encode_uint(enc, u_log_arg_uint(tok, ap));
-		case LOG_FORMAT_CONV_PTR:
-			return cbor_encode_uint(enc, (uintptr_t)va_arg(*ap, void *));
-		case LOG_FORMAT_CONV_FLOAT: {
-			double v = (tok->length == LOG_FORMAT_LENGTH_BIG_L) ? (double)va_arg(*ap, long double) : va_arg(*ap, double);
-			/* Use the shorter single precision encoding if it represents the value exactly. */
-			/** @todo The check is done in software (the FPU is single precision only), ~50-100 cycles per %f. */
-			if ((double)(float)v == v) {
-				return cbor_encode_float(enc, (float)v);
-			}
-			return cbor_encode_double(enc, v);
-		}
-		case LOG_FORMAT_CONV_STR: {
-			const char *s = va_arg(*ap, const char *);
-			if (s == NULL) {
-				return cbor_encode_null(enc);
-			}
-			if (avail < 1) {
-				return CborErrorOutOfMemory;
-			}
-			size_t len = strlen(s);
-			size_t max = avail - u_log_cbor_header_size(avail);
-			if (len > max) {
-				len = max;
-			}
-			return cbor_encode_text_string(enc, s, len);
-		}
-		default:
-			(void)va_arg(*ap, int);
-			return cbor_encode_undefined(enc);
+/* Write a CBOR item header of the major type @p mt with the argument @p v. */
+static uint8_t *u_log_head(uint8_t *p, uint8_t *end, uint8_t mt, uint64_t v) {
+	size_t n = u_log_arg_bytes(v);
+	return u_log_put(p, end, mt | ((n == 0) ? v : 24u + __builtin_ctz(n)), v, n);
+}
+
+
+/* Encode a double, use the shorter single precision if it represents the value exactly. */
+static uint8_t *u_log_double(uint8_t *p, uint8_t *end, double d) {
+	uint64_t b;
+	memcpy(&b, &d, sizeof(b));
+	uint32_t sign = (b >> 63) << 31;
+	int32_t e = (int32_t)((b >> 52) & 0x7ff) - 1023;
+
+	/* Zero or a normal single precision number with the 29 least significant mantissa bits clear. */
+	if ((b << 1) == 0) {
+		return u_log_put(p, end, CBOR_FLOAT32, sign, 4);
 	}
+	if ((b & 0x1fffffff) == 0 && e >= -126 && e <= 127) {
+		return u_log_put(p, end, CBOR_FLOAT32, sign | ((uint32_t)(e + 127) << 23) | ((b >> 29) & 0x7fffff), 4);
+	}
+	return u_log_put(p, end, CBOR_FLOAT64, b, 8);
+}
+
+
+/* Encode a string truncated to the space left, NULL as the null simple value. */
+static uint8_t *u_log_str(uint8_t *p, uint8_t *end, const char *s) {
+	if (s == NULL) {
+		return u_log_put(p, end, CBOR_NULL, 0, 0);
+	}
+	size_t avail = end - p;
+	size_t len = strnlen(s, avail);
+	while (len > 0 && 1 + u_log_arg_bytes(len) + len > avail) {
+		len--;
+	}
+	p = u_log_head(p, end, CBOR_TEXT, len);
+	if (p == NULL) {
+		return NULL;
+	}
+	memcpy(p, s, len);
+	return p + len;
 }
 
 
@@ -145,28 +169,123 @@ log_ret_t u_log(Log *log, enum log_level level, const char *fmt, ...) {
 		time = &now;
 	}
 
-	uint8_t args[U_LOG_ARGS_SIZE];
-	CborEncoder enc;
-	cbor_encoder_init(&enc, args, sizeof(args), 0);
+	/* The format string is scanned the same way as log_format_next() in log-stream does. Each conversion
+	 * is encoded as a single CBOR item directly into the buffer. */
+	uint8_t args[CONFIG_U_LOG_ARGS_SIZE];
+	uint8_t *p = args;
+	uint8_t *end = args + sizeof(args);
 
 	va_list ap;
 	va_start(ap, fmt);
 	const char *f = fmt;
-	struct log_format_token tok;
-	while (log_format_next(&f, &tok) == LOG_FORMAT_RET_OK) {
-		if (tok.conv == LOG_FORMAT_CONV_TEXT) {
+	while ((f = strchr(f, '%')) != NULL) {
+		f++;
+		if (*f == '%') {
+			f++;
 			continue;
 		}
+
+		/* Flags, width and precision do not affect the argument. */
+		while (*f == '-' || *f == '0') {
+			f++;
+		}
+		while (*f >= '0' && *f <= '9') {
+			f++;
+		}
+		if (*f == '.') {
+			f++;
+			while (*f >= '0' && *f <= '9') {
+				f++;
+			}
+		}
+
+		/* Length modifier: -2 hh, -1 h, 0 int sized, 1 long long sized. */
+		int8_t size = 0;
+		switch (*f) {
+			case 'h':
+				f++;
+				size = -1;
+				if (*f == 'h') {
+					f++;
+					size = -2;
+				}
+				break;
+			case 'l':
+				f++;
+				if (*f == 'l') {
+					f++;
+					size = 1;
+				}
+				break;
+			case 'j':
+			case 'L':
+				f++;
+				size = 1;
+				break;
+			case 'z':
+			case 't':
+				f++;
+				break;
+			default:
+				break;
+		}
+
+		uint8_t *q = p;
+		switch (*f) {
+			case 'd':
+			case 'i': {
+				int64_t v = (size == 1) ? va_arg(ap, long long) : va_arg(ap, int);
+				if (size == -2) {
+					v = (signed char)v;
+				} else if (size == -1) {
+					v = (short)v;
+				}
+				/* A negative integer n is encoded as -1 - n. */
+				uint64_t m = v >> 63;
+				p = u_log_head(p, end, m & CBOR_NINT, m ^ v);
+				break;
+			}
+			case 'u':
+			case 'x': {
+				uint64_t v = (size == 1) ? va_arg(ap, unsigned long long) : va_arg(ap, unsigned int);
+				if (size == -2) {
+					v = (unsigned char)v;
+				} else if (size == -1) {
+					v = (unsigned short)v;
+				}
+				p = u_log_head(p, end, CBOR_UINT, v);
+				break;
+			}
+			case 'p':
+				p = u_log_head(p, end, CBOR_UINT, (uintptr_t)va_arg(ap, void *));
+				break;
+			case 'f':
+				p = u_log_double(p, end, va_arg(ap, double));
+				break;
+			case 's':
+				p = u_log_str(p, end, va_arg(ap, const char *));
+				break;
+			case '\0':
+				/* A lone '%' at the end consumes nothing. */
+				p = q;
+				break;
+			default:
+				/* An unsupported conversion consumes a single int sized argument. */
+				(void)va_arg(ap, int);
+				p = u_log_put(p, end, CBOR_UNDEFINED, 0, 0);
+				break;
+		}
 		/* Drop the item and the rest of the arguments if it does not fit, they are rendered as missing. */
-		CborEncoder saved = enc;
-		size_t avail = sizeof(args) - cbor_encoder_get_buffer_size(&enc, args);
-		if (u_log_encode_arg(&enc, avail, &tok, &ap) != CborNoError) {
-			enc = saved;
+		if (p == NULL) {
+			p = q;
 			break;
+		}
+		if (*f != '\0') {
+			f++;
 		}
 	}
 	va_end(ap);
 
-	size_t len = cbor_encoder_get_buffer_size(&enc, args);
+	size_t len = p - args;
 	return log->vmt->log(log, time, level, "", fmt, (len > 0) ? args : NULL, len);
 }

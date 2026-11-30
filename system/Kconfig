@@ -64,3 +64,8 @@ config DEFAULT_PLOG_ROUTER
 	bool "Start default PLOG router service"
 	select SERVICE_PLOG_ROUTER
 	default yes
+
+config U_LOG_ARGS_SIZE
+	int "Size of the u_log() argument buffer on the caller stack in bytes, longer arguments are truncated"
+	default 64
+	range 16 1024
