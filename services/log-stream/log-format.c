@@ -381,25 +381,39 @@ static void fill_digits(char *s, uint32_t v, size_t n) {
 }
 
 
+/**
+ * Converts the UTC time to a calendar date and time without gmtime_r(). The date is computed by the civil_from_days()
+ * algorithm (http://howardhinnant.github.io/date_algorithms.html) using 32-bit arithmetic only, valid from 1970 to 2106.
+ */
 static log_format_ret_t put_time(Stream *out, const struct timespec *time) {
-	struct tm tm;
-	if (gmtime_r(&time->tv_sec, &tm) == NULL) {
+	if (time->tv_sec < 0 || time->tv_sec > UINT32_MAX) {
 		return put(out, "?", 1);
 	}
+	uint32_t t = (uint32_t)time->tv_sec;
+	uint32_t sod = t % 86400;
+
+	/* Days since 0000-03-01, years start in March so the leap day is the last day of the year. */
+	uint32_t z = t / 86400 + 719468;
+	uint32_t doe = z % 146097;
+	uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	uint32_t mp = (5 * doy + 2) / 153;
+	uint32_t m = (mp < 10) ? mp + 3 : mp - 9;
+	uint32_t y = z / 146097 * 400 + yoe + ((m <= 2) ? 1 : 0);
 
 	char s[] = "0000-00-00T00:00:00Z";
-	fill_digits(&s[0], tm.tm_year + 1900, 4);
-	fill_digits(&s[5], tm.tm_mon + 1, 2);
-	fill_digits(&s[8], tm.tm_mday, 2);
-	fill_digits(&s[11], tm.tm_hour, 2);
-	fill_digits(&s[14], tm.tm_min, 2);
-	fill_digits(&s[17], tm.tm_sec, 2);
+	fill_digits(&s[0], y, 4);
+	fill_digits(&s[5], m, 2);
+	fill_digits(&s[8], doy - (153 * mp + 2) / 5 + 1, 2);
+	fill_digits(&s[11], sod / 3600, 2);
+	fill_digits(&s[14], sod / 60 % 60, 2);
+	fill_digits(&s[17], sod % 60, 2);
 
 	return put(out, s, sizeof(s) - 1);
 }
 
 
-/** @todo The whole message is rendered in the context of the u_log() caller, including gmtime_r(). The caller blocks
+/** @todo The whole message is rendered in the context of the u_log() caller. The caller blocks
  *        on the stream once its TX buffer fills up. To be solved by a sink formatting from its own task. */
 log_format_ret_t log_format_render(Stream *out, const struct timespec *time, enum log_level level, const char *module,
                                    const char *fmt, const void *args, size_t args_len) {
