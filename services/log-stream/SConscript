@@ -4,5 +4,6 @@ Import("conf")
 
 if conf["SERVICE_LOG_STREAM"] == "y":
 	env.Component()
-	objs.append(env.Object(File(Glob("*.c"))))
+	# NDEBUG drops the asserts of the tinycbor inline functions in cbor.h.
+	objs.append(env.Object(File(Glob("*.c")), CPPDEFINES = env.get("CPPDEFINES", []) + ["NDEBUG"]))
 	env.Append(CPPPATH = [Dir(".")])
