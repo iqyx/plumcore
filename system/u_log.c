@@ -32,7 +32,8 @@
  * - %f arguments are always promoted to double. The FPU is single precision only and a double -> float -> double
  *   round trip done in software is expensive. The exact single precision check is done on the double bit pattern
  *   instead: the value fits if the exponent is in the normal float range and the 29 least significant mantissa bits
- *   are zero. Such values are encoded as float32 to save space, others as float64.
+ *   are zero. Such values are encoded as float32 to save space, others as float64. With CONFIG_U_LOG_FLOAT disabled
+ *   the argument is consumed and encoded as undefined, it is rendered as missing.
  *
  * - The argument buffer is on the stack, its size (CONFIG_U_LOG_ARGS_SIZE) directly adds to every task. An analysis
  *   of all call sites showed that arguments of fixed size need 46 B at p99, the 64 B default covers nearly all of
@@ -120,6 +121,7 @@ static uint8_t *u_log_head(uint8_t *p, uint8_t *end, uint8_t mt, uint64_t v) {
 }
 
 
+#if defined(CONFIG_U_LOG_FLOAT)
 /* Encode a double, use the shorter single precision if it represents the value exactly. */
 static uint8_t *u_log_double(uint8_t *p, uint8_t *end, double d) {
 	uint64_t b;
@@ -136,6 +138,7 @@ static uint8_t *u_log_double(uint8_t *p, uint8_t *end, double d) {
 	}
 	return u_log_put(p, end, CBOR_FLOAT64, b, 8);
 }
+#endif
 
 
 /* Encode a string truncated to the space left, NULL as the null simple value. */
@@ -260,7 +263,12 @@ log_ret_t u_log(Log *log, enum log_level level, const char *fmt, ...) {
 				p = u_log_head(p, end, CBOR_UINT, (uintptr_t)va_arg(ap, void *));
 				break;
 			case 'f':
+#if defined(CONFIG_U_LOG_FLOAT)
 				p = u_log_double(p, end, va_arg(ap, double));
+#else
+				(void)va_arg(ap, double);
+				p = u_log_put(p, end, CBOR_UNDEFINED, 0, 0);
+#endif
 				break;
 			case 's':
 				p = u_log_str(p, end, va_arg(ap, const char *));

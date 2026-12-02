@@ -69,3 +69,7 @@ config U_LOG_ARGS_SIZE
 	int "Size of the u_log() argument buffer on the caller stack in bytes, longer arguments are truncated"
 	default 64
 	range 16 1024
+
+config U_LOG_FLOAT
+	bool "Serialize u_log() floating point arguments (%f), they are logged as missing otherwise"
+	default y
