@@ -29,6 +29,8 @@
 #include <services/generic-mux/generic-mux.h>
 
 #include <services/stm32-flash/stm32-flash.h>
+#include <services/log-stream/log-stream.h>
+#include <services/log-router/log-router.h>
 #include <services/flash-vol-static/flash-vol-static.h>
 #if !defined(CONFIG_APP_BL)
 	#include <services/flash-cbor-mib/flash-cbor-mib.h>
@@ -94,16 +96,30 @@ static void port_setup_console(void) {
 	NVIC_EnableIRQ(USART2_IRQn);
 	NVIC_SetPriority(USART2_IRQn, 7);
 
-	/* Advertise the console stream output and set it as default for log output. */
-	Stream *console = &uart2.stream;
-	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)console, "console");
-	u_log_set_stream(console);
+	/* Advertise the console stream output. */
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_STREAM, (Interface *)&uart2.stream, "console");
 }
 
 
 void usart2_isr(void);
 void usart2_isr(void) {
 	stm32_uart_interrupt_handler(&uart2);
+}
+
+
+/**********************************************************************************************************************
+ * Log output to the system console
+ **********************************************************************************************************************/
+
+LogStream log_stream;
+
+static void port_setup_log(void) {
+	struct log_stream_conf conf = {
+		.stream = &uart2.stream,
+	};
+	log_stream_init(&log_stream, &conf);
+	log_stream_start(&log_stream);
+	log_router_add_sink(&log_router, &log_stream.log);
 }
 
 
@@ -409,6 +425,7 @@ int32_t port_init(void) {
 	stm32_gpio_init(&gpioc, (void *)0x48000800);
 
 	port_setup_console();
+	port_setup_log();
 	port_setup_default_gpio();
 
 	stm32_clock_init(&cmgr, STM32_CLOCK_LEVEL_MEDIUM_PERF);
