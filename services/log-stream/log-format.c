@@ -17,6 +17,8 @@
 
 #include <cbor.h>
 
+#include "config.h"
+
 #include "log-format.h"
 
 
@@ -248,7 +250,12 @@ static log_format_ret_t put_int(Stream *out, const struct log_format_token *tok,
 }
 
 
-static log_format_ret_t put_float(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+#if defined(CONFIG_SERVICE_LOG_STREAM_FLOAT_DOUBLE)
+typedef double log_float_t;
+typedef uint64_t log_float_uint_t;
+#define LOG_FLOAT_OVF 18446744073709551616.0
+
+static log_float_t get_float(const CborValue *it) {
 	double v = 0.0;
 	if (cbor_value_is_double(it)) {
 		cbor_value_get_double(it, &v);
@@ -257,12 +264,51 @@ static log_format_ret_t put_float(Stream *out, const struct log_format_token *to
 		cbor_value_get_float(it, &f);
 		v = f;
 	}
+	return v;
+}
+#elif defined(CONFIG_SERVICE_LOG_STREAM_FLOAT_SINGLE)
+typedef float log_float_t;
+typedef uint32_t log_float_uint_t;
+#define LOG_FLOAT_OVF 4294967296.0f
+
+/* A double is narrowed on its bit pattern to avoid the software double arithmetic. The mantissa is truncated,
+ * values out of the normal single precision range become zero or infinity. */
+static log_float_t get_float(const CborValue *it) {
+	float f = 0.0f;
+	if (cbor_value_is_float(it)) {
+		cbor_value_get_float(it, &f);
+		return f;
+	}
+	double d = 0.0;
+	cbor_value_get_double(it, &d);
+	uint64_t b;
+	memcpy(&b, &d, sizeof(b));
+	uint32_t e = (b >> 52) & 0x7ff;
+	uint32_t r = (b >> 63) << 31;
+	if (e == 0x7ff) {
+		r |= 0x7f800000 | (((b << 12) != 0) ? 0x400000 : 0);
+	} else if (e > 1023 + 127) {
+		r |= 0x7f800000;
+	} else if (e >= 1023 - 126) {
+		r |= ((e - 1023 + 127) << 23) | ((b >> 29) & 0x7fffff);
+	}
+	memcpy(&f, &r, sizeof(f));
+	return f;
+}
+#endif
+
+
+#if !defined(CONFIG_SERVICE_LOG_STREAM_FLOAT_NONE)
+static log_format_ret_t put_float(Stream *out, const struct log_format_token *tok, const CborValue *it) {
+	log_float_t v = get_float(it);
 
 	size_t sign_len = signbit(v) ? 1 : 0;
 	if (isnan(v)) {
 		return put_field(out, tok, "-", 0, "nan", 3);
 	}
-	v = fabs(v);
+	if (sign_len > 0) {
+		v = -v;
+	}
 	if (isinf(v)) {
 		return put_field(out, tok, "-", sign_len, "inf", 3);
 	}
@@ -271,17 +317,17 @@ static log_format_ret_t put_float(Stream *out, const struct log_format_token *to
 	if (precision > LOG_FORMAT_FLOAT_MAX_PRECISION) {
 		precision = LOG_FORMAT_FLOAT_MAX_PRECISION;
 	}
-	uint64_t scale = 1;
+	log_float_uint_t scale = 1;
 	for (int16_t i = 0; i < precision; i++) {
 		scale *= 10;
 	}
 
-	v += 0.5 / (double)scale;
-	if (v >= 18446744073709551616.0) {
+	v += (log_float_t)0.5 / (log_float_t)scale;
+	if (v >= LOG_FLOAT_OVF) {
 		return put_field(out, tok, "-", sign_len, "ovf", 3);
 	}
-	uint64_t ip = (uint64_t)v;
-	uint64_t frac = (uint64_t)((v - (double)ip) * (double)scale);
+	log_float_uint_t ip = (log_float_uint_t)v;
+	log_float_uint_t frac = (log_float_uint_t)((v - (log_float_t)ip) * (log_float_t)scale);
 	if (frac >= scale) {
 		frac = scale - 1;
 	}
@@ -300,6 +346,7 @@ static log_format_ret_t put_float(Stream *out, const struct log_format_token *to
 
 	return put_field(out, tok, "-", sign_len, p, end - p);
 }
+#endif
 
 
 static log_format_ret_t put_text_string(Stream *out, const struct log_format_token *tok, const CborValue *it) {
@@ -358,11 +405,13 @@ static log_format_ret_t put_param(Stream *out, const struct log_format_token *to
 				return put_field(out, tok, "", 0, "(null)", 6);
 			}
 			break;
+#if !defined(CONFIG_SERVICE_LOG_STREAM_FLOAT_NONE)
 		case LOG_FORMAT_CONV_FLOAT:
 			if (cbor_value_is_double(it) || cbor_value_is_float(it)) {
 				return put_float(out, tok, it);
 			}
 			break;
+#endif
 		case LOG_FORMAT_CONV_UNKNOWN:
 			return put(out, tok->text, tok->len);
 		default:

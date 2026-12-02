@@ -2,3 +2,18 @@ config SERVICE_LOG_STREAM
 	bool "Log sink writing formatted messages to a stream"
 	select LIB_TINYCBOR
 	default n
+
+	choice
+		prompt "Floating point formatting (%f)"
+		default SERVICE_LOG_STREAM_FLOAT_DOUBLE
+		depends on SERVICE_LOG_STREAM
+
+		config SERVICE_LOG_STREAM_FLOAT_DOUBLE
+			bool "Double precision, needs the software double arithmetic"
+
+		config SERVICE_LOG_STREAM_FLOAT_SINGLE
+			bool "Single precision using the FPU, up to 2^32, doubles are truncated"
+
+		config SERVICE_LOG_STREAM_FLOAT_NONE
+			bool "None, %f is printed as ?"
+	endchoice

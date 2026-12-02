@@ -38,3 +38,6 @@ The format string parser and the formatter are in `log-format.h`, separate from 
 - `log_format_render()` renders a whole message to a Stream. It writes the output in pieces as it goes and needs no
   message buffer. Numbers and floats are rendered without printf (newlib-nano supports neither 64-bit integers nor
   floats). Floats are printed with at most 9 decimal places, values of 2^64 and above as `ovf`.
+  The float formatting is selected by a Kconfig choice: double precision (the default, needs the software double
+  arithmetic), single precision using the FPU (values up to 2^32, doubles are truncated to single precision on their
+  bit pattern) or none (`%f` is printed as `?`).
