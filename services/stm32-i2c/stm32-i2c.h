@@ -15,6 +15,8 @@
 #include <i2c-bus.h>
 #include <interfaces/gpio.h>
 
+#define STM32_I2C_LOCK_TIMEOUT_MS 1000
+
 
 typedef enum {
 	STM32_I2C_RET_OK = 0,

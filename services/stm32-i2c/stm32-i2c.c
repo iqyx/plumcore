@@ -176,7 +176,7 @@ static i2c_bus_ret_t stm32_i2c_transfer(I2cBus *bus, uint8_t addr, const uint8_t
 		return I2C_BUS_RET_FAILED;
 	}
 
-	if (xSemaphoreTake(self->bus_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+	if (xSemaphoreTake(self->bus_lock, pdMS_TO_TICKS(STM32_I2C_LOCK_TIMEOUT_MS)) == pdTRUE) {
 		xSemaphoreTake(self->wait_lock, 0);
 		/* Clear a STOPF/NACKF possibly left set by a previously aborted transfer, so they cannot satisfy or
 		 * abort this transfer's waits. */
@@ -292,7 +292,7 @@ static i2c_bus_ret_t stm32_i2c_probe(Stm32I2c *self, uint8_t addr) {
 	I2C_TypeDef *base = (I2C_TypeDef *)self->base;
 	i2c_bus_ret_t ret = I2C_BUS_RET_OK;
 
-	if (xSemaphoreTake(self->bus_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+	if (xSemaphoreTake(self->bus_lock, pdMS_TO_TICKS(STM32_I2C_LOCK_TIMEOUT_MS)) != pdTRUE) {
 		return I2C_BUS_RET_FAILED;
 	}
 	xSemaphoreTake(self->wait_lock, 0);

@@ -64,12 +64,15 @@ static gpio_ret_t gpio_get(Gpio *gpio, bool *state) {
 	Pcal6408A *self = gpio->parent;
 	int pin = gpio - &(self->pin[0]);
 
-	/* Read into a local first, a failed transfer may have left garbage in the buffer. */
-	uint8_t ipr = 0;
-	if (pcal6408a_gpio_read8(self, 0x00, &ipr) != PCAL6408A_GPIO_RET_OK) {
-		return GPIO_RET_FAILED;
+	if ((xTaskGetTickCount() - self->reg_ipr_tick) >= pdMS_TO_TICKS(PCAL6408A_GPIO_CACHE_MS)) {
+		/* Read into a local first, a failed transfer may have left garbage in the buffer. */
+		uint8_t ipr = 0;
+		if (pcal6408a_gpio_read8(self, 0x00, &ipr) != PCAL6408A_GPIO_RET_OK) {
+			return GPIO_RET_FAILED;
+		}
+		self->reg_ipr = ipr;
+		self->reg_ipr_tick = xTaskGetTickCount();
 	}
-	self->reg_ipr = ipr;
 	if (state == NULL) {
 		return GPIO_RET_FAILED;
 	}
@@ -183,6 +186,8 @@ pcal6408a_gpio_ret_t pcal6408a_gpio_init(Pcal6408A *self, I2cBus *i2c) {
 	self->reg_cr = 0xff;
 	self->reg_pupd_en = 0x00;
 	self->reg_pupd_sel = 0xff;
+	/* Start with the cached input port register expired. */
+	self->reg_ipr_tick = xTaskGetTickCount() - pdMS_TO_TICKS(PCAL6408A_GPIO_CACHE_MS);
 
 	uint8_t val1;
 	uint8_t val2;
