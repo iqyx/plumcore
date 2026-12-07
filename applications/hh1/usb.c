@@ -33,7 +33,30 @@ static void app_usb_event_handler(void *ctx, const struct usb_device_event *even
 }
 
 
+app_ret_t app_usb_conf_init(App *self) {
+	self->usb_enabled = false;
+
+	configlib_init_map(&self->usb_conf_tree.ufp0, "ufp0", NULL, CONF_SUBTREE);
+	configlib_init_map_append(&self->usb_conf_tree.enabled, "enabled", &self->usb_enabled, CONF_B,
+		&self->usb_conf_tree.ufp0, CONF_DIR_CHILD);
+	self->usb_conf_tree.enabled.flags = CONF_READ | CONF_WRITE;
+	configlib_set_default(&self->usb_conf_tree.enabled, (union conf_val){.b = false});
+	configlib_set_description(&self->usb_conf_tree.enabled, "Enable the USB device",
+		"When set, the USB device is started and connected to the bus after boot. A change takes effect after "
+		"a reboot.");
+
+	iservicelocator_add(locator, ISERVICELOCATOR_TYPE_CONF, (Interface *)&self->usb_conf_tree.ufp0.conf,
+		"device usb ufp0");
+	return APP_RET_OK;
+}
+
+
 app_ret_t app_usb_init(App *self) {
+	if (!self->usb_enabled) {
+		u_log(system_log, LOG_TYPE_INFO, U_LOG_MODULE_PREFIX("USB device disabled"));
+		return APP_RET_OK;
+	}
+
 	u_log(system_log, LOG_TYPE_INFO, U_LOG_MODULE_PREFIX("--------------- starting USB services ----------------"));
 
 	/* Discover the USB device advertised by the port. */

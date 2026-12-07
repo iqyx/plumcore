@@ -678,6 +678,7 @@ app_ret_t app_init(App *self) {
 
 	/* Bring up the configuration storage. Its jobs are run by the configuration load below and by proto-conf. */
 	app_setup_conf(self);
+	app_usb_conf_init(self);
 
 	app_setup_sensor_source(self);
 
@@ -712,7 +713,7 @@ app_ret_t app_init(App *self) {
 	/* Discover the BLE device and build the GATT server on it. */
 	app_ble_init(self);
 
-	/* Export the RemoteInterfaces over USB and connect the device to the bus. */
+	/* Export the RemoteInterfaces over USB and connect the device to the bus if enabled. */
 	app_usb_init(self);
 
 	/* Start the Wi-Fi link with the stored configuration, also after the configuration load. */

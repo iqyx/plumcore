@@ -142,6 +142,13 @@ typedef struct {
 	UsbDevice *usb;
 	RemoteInterfaceUsb ri_usb;
 
+	/* Configuration tree advertised as "device usb ufp0". The USB device is started only if enabled is set. */
+	struct {
+		ConfiglibValue ufp0;
+		ConfiglibValue enabled;
+	} usb_conf_tree;
+	bool usb_enabled;
+
 	/* Remote configuration protocol exported as a single-session RemoteInterface. proto-conf runs with a
 	 * NULL root, so it exposes every Conf tree advertised via the service locator, each mounted under its
 	 * (space-delimited) name. */
@@ -253,9 +260,20 @@ typedef struct {
 app_ret_t app_ble_init(App *self);
 
 /**
+ * @brief Build and advertise the "device usb ufp0" configuration tree.
+ *
+ * Must be called before the stored configuration is loaded. Implemented in usb.c.
+ *
+ * @param self Instance of the application
+ * @return APP_RET_OK
+ */
+app_ret_t app_usb_conf_init(App *self);
+
+/**
  * @brief Discover the USB device advertised by the port and export the RemoteInterfaces over it.
  *
- * Starts the RemoteInterface USB transport and connects the device to the bus. Implemented in usb.c.
+ * Starts the RemoteInterface USB transport and connects the device to the bus. Does nothing if the USB device is
+ * not enabled in the "device usb ufp0" configuration. Implemented in usb.c.
  *
  * @param self Instance of the application
  * @return APP_RET_FAILED if the USB device was not found or setup failed,
